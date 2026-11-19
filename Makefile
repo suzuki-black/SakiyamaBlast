@@ -165,6 +165,14 @@ PAL_H        := $(BUILDDIR)/palette.h
 TAIKO_BIN := $(BUILDDIR)/taiko.bin
 TAIKO_H   := $(BUILDDIR)/taiko.h
 TAIKO_SEG := 12
+# **炭鉱の汽笛** (turbo R の PCM 用)。題が「先山丹野3時」で、3時は交替の刻。
+# **太鼓と同じセグメントの後ろへ同居させる。** そうすれば割り込み側は何も変わらない
+# (読む先のセグメントは src/lowlevel.s が TAIKO_SEG で決め打ちしている) し、
+# 変数も増やさずに済む (0xC000-0xC9A0 は1バイトも空いていない)。
+WHISTLE_BIN := $(BUILDDIR)/whistle.bin
+WHISTLE_H   := $(BUILDDIR)/whistle.h
+# 太鼓と汽笛を繋いだもの。ROM へ入れるのはこちら。
+PCM_BIN     := $(BUILDDIR)/pcm.bin
 # **漢字の字形**。窓から追い出して専用セグメントへ (blob_read で読む)。
 KANJI_BIN := $(BUILDDIR)/kanji.bin
 KANJI_H   := $(BUILDDIR)/kanji.h
@@ -217,10 +225,24 @@ $(ART_TILE) $(ART_TILE_BIN): $(ART_TILE_SRC) tools/png2art.py tools/palette.py |
 $(TAIKO_BIN) $(TAIKO_H): tools/gen_taiko.py | $(BUILDDIR)
 	python3 tools/gen_taiko.py $(TAIKO_BIN) $(TAIKO_H)
 
+# **汽笛は太鼓の大きさを見てから作る。** 置き場 (WHISTLE_OFF) が太鼓の
+# バイト数そのものなので、決め打ちにすると太鼓を作り直した日に黙ってずれる。
+$(WHISTLE_BIN) $(WHISTLE_H): tools/gen_whistle.py $(TAIKO_BIN) | $(BUILDDIR)
+	python3 tools/gen_whistle.py $(TAIKO_BIN) $(WHISTLE_BIN) $(WHISTLE_H)
+
+# 太鼓 + 汽笛。**1セグメント (8KB) を超えたらここで止める。**
+# 超えたまま ROM を作ると、はみ出たぶんが隣のセグメントを壊す。
+$(PCM_BIN): $(TAIKO_BIN) $(WHISTLE_BIN)
+	cat $(TAIKO_BIN) $(WHISTLE_BIN) > $@
+	@n=$$(wc -c < $@); test $$n -le 8192 || { \
+	  echo "PCM の波形が $$n バイトあり、セグメント (8192) を超えました"; \
+	  rm -f $@; exit 1; }
+	@echo "PCM: $$(wc -c < $(TAIKO_BIN)) + $$(wc -c < $(WHISTLE_BIN)) = $$(wc -c < $@) / 8192 バイト"
+
 $(KANJI_BIN) $(KANJI_H): tools/mkkanji.py | $(BUILDDIR)
 	python3 tools/mkkanji.py --bin $(KANJI_BIN) $(KANJI_H)
 
-$(BUILDDIR)/%.rel: $(SRCDIR)/%.c $(HEADERS) $(MAKEFILE) $(TITLE_PAL) $(END_OMOTE_PAL) $(END_URA_PAL) $(ART_SPR) $(ART_TILE) $(PAL_H) $(TAIKO_H) $(KANJI_H) | $(BUILDDIR)
+$(BUILDDIR)/%.rel: $(SRCDIR)/%.c $(HEADERS) $(MAKEFILE) $(TITLE_PAL) $(END_OMOTE_PAL) $(END_URA_PAL) $(ART_SPR) $(ART_TILE) $(PAL_H) $(TAIKO_H) $(WHISTLE_H) $(KANJI_H) | $(BUILDDIR)
 	$(CC) $(CFLAGS) \
 	  $(if $(filter $<,$(SIZE_SRC)),$(OPT_SIZE),$(OPT_SPEED)) \
 	  $(if $(filter $<,$(MUSIC_SRC)),--codeseg MUSICDATA --constseg MUSICDATA) \
@@ -233,12 +255,12 @@ $(BUILDDIR)/%.rel: $(SRCDIR)/%.c $(HEADERS) $(MAKEFILE) $(TITLE_PAL) $(END_OMOTE
 $(IHX): $(BUILDDIR)/crt0.rel $(AOBJ) $(COBJ)
 	$(CC) $(LDFLAGS) -o $@ $(BUILDDIR)/crt0.rel $(filter-out $(BUILDDIR)/crt0.rel,$(AOBJ)) $(COBJ)
 
-$(ROM): $(IHX) $(TITLE_BIN) $(ART_TILE_BIN) $(ART_SPR_BIN) $(TAIKO_BIN) $(KANJI_BIN) \
+$(ROM): $(IHX) $(TITLE_BIN) $(ART_TILE_BIN) $(ART_SPR_BIN) $(PCM_BIN) $(KANJI_BIN) \
         $(END_OMOTE_BIN) $(END_URA_BIN) tools/ihx2rom.py tools/win2check.py
 	@python3 tools/win2check.py
 	python3 tools/ihx2rom.py $(IHX) $(ROM) 256 $(TITLE_SEG):$(TITLE_BIN) \
 	    $(ART_TILE_SEG):$(ART_TILE_BIN) $(ART_SPR_SEG):$(ART_SPR_BIN) \
-	    $(TAIKO_SEG):$(TAIKO_BIN) $(KANJI_SEG):$(KANJI_BIN) \
+	    $(TAIKO_SEG):$(PCM_BIN) $(KANJI_SEG):$(KANJI_BIN) \
 	    $(END_OMOTE_SEG):$(END_OMOTE_BIN) $(END_URA_SEG):$(END_URA_BIN)
 
 run: $(ROM)

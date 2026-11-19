@@ -11,7 +11,18 @@ MAP=${MAP:-build/sakiyama.map}
 TITLE=${TITLE:-build/title.bin}
 MACHINE=${MACHINE:-C-BIOS_MSX2+_JP}
 OUT=$(mktemp -t sakiyama-smoke)
-trap 'rm -f "$OUT"' EXIT
+# **openMSX は設定のコピーで起動する** (CLAUDE.md)。`renderer none` や `throttle off`
+# を本体の settings.xml へ書き戻させないため。openMSX は終了時に設定を保存するので、
+# -setting を付けずに自動実行すると、作者が次に遊ぶときの環境が変わってしまう。
+SETDIR=$(mktemp -d -t sakiyama-smoke-set)
+trap 'rm -f "$OUT"; rm -rf "$SETDIR"' EXIT
+cp "$HOME/.openMSX/share/settings.xml" "$SETDIR/s.xml" 2>/dev/null || true
+# set -e の下なので if で書く ([ ] && ... は偽のときスクリプトごと落ちる)。
+if [ -f "$SETDIR/s.xml" ]; then
+    OPENMSX="openmsx -setting $SETDIR/s.xml"
+else
+    OPENMSX="openmsx"
+fi
 
 if [ ! -f "$ROM" ] || [ ! -f "$MAP" ] || [ ! -f "$TITLE" ]; then
     echo "smoketest: $ROM / $MAP がありません。先に make を実行してください。" >&2
@@ -56,7 +67,7 @@ A_ROCKSTATE=$(addr rock_state)
 run_stage() {
     SMOKE_STAGE=$1
     SMOKE_OUT=$2
-openmsx -machine "$MACHINE" -carta "$ROM" -romtype ASCII8 \
+$OPENMSX -machine "$MACHINE" -carta "$ROM" -romtype ASCII8 \
     -command "set renderer none; set throttle off; \
         after time 6 {debug write memory $A_CFGSTAGE $SMOKE_STAGE; keymatrixdown 8 0x01}; after time 6.2 {keymatrixup 8 0x01}; \
         proc ready {} { \

@@ -79,8 +79,9 @@ void opll_all_off(void);
    ドラムの拍に太鼓を重ねる。鳴らすのは走査線割り込み (src/lowlevel.s)。 */
 extern uint8_t pcm_hw;     /* turbo R か */
 extern uint8_t pcm_use;    /* 検出済み && 設定が ON */
-extern uint8_t pcm_play;   /* 再生中 (割り込みが見る) */
+extern uint8_t pcm_play;   /* 0=止 1=太鼓 2=汽笛(奪わせない)。割り込みが見る */
 void pcm_detect(void);
 void pcm_apply(void);
 void pcm_hit(uint8_t kind);   /* 1=ドン(宮太鼓) 2=タン(締太鼓) 3=カッ(縁打ち) */
+void pcm_whistle(void);       /* 炭鉱の汽笛。タイトルの頭で1回 */
 void pcm_ctrl(uint8_t v) __z88dk_fastcall;

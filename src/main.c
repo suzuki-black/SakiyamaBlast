@@ -447,6 +447,10 @@ static void goto_title(void)
     title_draw();
     vdp_display(1);
     snd_play_title();
+    /* **汽笛。turbo R だけ鳴る。** 絵が出てから鳴らす (1枚絵の読み込み中は
+       窓をタイトル画像へ向けているので、その最中に PCM の割り込みを張らない)。
+       曲はこの下で鳴り続ける。汽笛が止むまで太鼓は出ない (`src/pcm.c`)。 */
+    pcm_whistle();
     state = ST_TITLE;
 }
 
