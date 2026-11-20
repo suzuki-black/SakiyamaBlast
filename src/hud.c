@@ -266,11 +266,14 @@ static void draw_coal_left(void)
     h_coal = coal_left;
 }
 
-/* 連続採掘の倍率。1倍のときは出さない (常時出ていると意味が薄れる)。 */
+/* 連続採掘の倍率。1倍のときは出さない (常時出ていると意味が薄れる)。
+   **下の帯 (連鎖の残り時間) もここで消す。** 高さを 10 から 14 へ伸ばしてあり、
+   連鎖が切れて combo が 0 になったフレームに数字と帯がまとめて消える。
+   帯の控えを別に持たずに済ませるための作り (変数の領域に空きが無い)。 */
 static void draw_combo(void)
 {
     char buf[6];
-    vdp_fill(COMBO_X, ROW_A, 24, 10, COL_HUD);
+    vdp_fill(COMBO_X, ROW_A, 24, 14, COL_HUD);
     if (combo >= 2) {
         buf[0] = 'X';
         buf[1] = (char)('0' + combo);
@@ -278,6 +281,50 @@ static void draw_combo(void)
         text_draw(COMBO_X, ROW_A, buf, COL_FUSE, COL_HUD, 1);
     }
     h_combo = combo;
+}
+
+/*
+ * **連鎖の残り時間の帯** (2026-11-20)。倍率の数字のすぐ下に、窓 (`CHAIN_WINDOW`
+ * 3秒) が減っていくところを出す。
+ *
+ * **数字だけでは3秒が減っていることが伝わらなかった** (`docs/GAME_RULES.md` §13)。
+ * 「×3」は出ているのに、次の1個をいつまでに採ればいいのかが画面に無く、
+ * 連鎖は**気づいたら切れているもの**だった。
+ *
+ * **1個目から出す。** 倍率の数字は2連鎖からしか出さないが、窓が開くのは
+ * 1個目を採った瞬間で、**そこからの3秒が「連鎖にするかどうか」の分かれ目**。
+ * 1個目に出さないと、いちばん肝心なところで何も見えない。
+ *
+ * **岩が動いている間は減らない**ので、帯も止まる (`coal_shake_tick()`)。
+ * 「盤面が動いている限り連鎖は繋がったまま」という規則が、そのまま絵になる。
+ *
+ * **長さは 8フレームで1画素** (`combo_t >> 3`)。180 を 23画素へ割ると実行時の
+ * 除算が要るが、右シフトならただ。2.7フレームの誤差は帯では見えない。
+ *
+ * **控えの変数を持たない。** 変数の領域 (0xC000-) は RAM 実行の領域と接していて
+ * 1バイトも空いていない (足したら `tools/ihx2rom.py` が止めた)。代わりに
+ * 「長さが変わるのは `combo_t` の下位3ビットが 7 になったフレームだけ」という
+ * 性質を使う —— `combo_t` は1フレームに1しか減らないので、8の倍数を跨ぐ瞬間が
+ * そこしかない。消すほうは `draw_combo()` に任せる。
+ *
+ * **倍率が変わったフレームでも引き直す。** `draw_combo()` が枠ごと塗り潰すので、
+ * そこで引き直さないと帯が消えたままになる。採った直後は `combo_t` が 180
+ * (下位3ビットが 4) で、次に 7 が来るのは5フレーム後 —— 岩が貫いている間は
+ * 8フレームに1個採るので、**帯が「5フレーム消えて3フレーム出る」点滅になる。**
+ */
+#define CBAR_Y  (ROW_A + 11)
+#define CBAR_W  23                     /* CHAIN_WINDOW (180) >> 3 = 22 が最大 */
+#define CBAR_H  3
+
+static void draw_cbar(uint8_t w)
+{
+    if (w) {
+        vdp_fill(COMBO_X, CBAR_Y, w, CBAR_H, COL_FUSE);
+    }
+    if (w < CBAR_W) {
+        vdp_fill((uint16_t)(COMBO_X + w), CBAR_Y, (uint16_t)(CBAR_W - w),
+                 CBAR_H, COL_HUD);
+    }
 }
 
 void hud_draw(void)
@@ -301,5 +348,11 @@ void hud_draw(void)
     if (lives != h_lives) { draw_lives(); }
     if (stock != h_stock) { draw_stock(); }
     if (coal_left != h_coal) { draw_coal_left(); }
-    if (combo != h_combo)     { draw_combo(); }
+    /* 倍率と、その下の連鎖の帯。 */
+    if (combo != h_combo) {
+        draw_combo();                            /* 枠ごと塗り潰す */
+        draw_cbar((uint8_t)(combo_t >> 3));      /* ので帯も引き直す */
+    } else if ((combo_t & 7) == 7) {
+        draw_cbar((uint8_t)(combo_t >> 3));
+    }
 }

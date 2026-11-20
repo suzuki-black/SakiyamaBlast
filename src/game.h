@@ -614,6 +614,9 @@ void player_update(void);
 void player_respawn(void);
 /* 盤面がもう採り切れないか (詰み)。真なら `goto_stuck()` で面に来る前へ巻き戻す。 */
 uint8_t stage_stuck(void);
+/* 掘った1升で鉱脈の下ごしらえが揃ったか見て、揃っていれば合図を鳴らす
+   (`src/player.c`)。`dig_sweep()` から呼ぶ。 */
+void    vein_ready_check(uint8_t cx, uint8_t cy);
 void player_carve(void);
 void player_pick(uint8_t held);  /* つるはしを振る。held = A ボタンを押しているか */
 uint8_t player_dir(void);       /* いま向いている方向 */

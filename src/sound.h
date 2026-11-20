@@ -41,10 +41,12 @@ uint8_t snd_busy(void);          /* ファンファーレが鳴っている間�
 #define SFX_SEAL  14     /* 湧き出し口が止まった (シュウ…) = もう増えない */
 #define SFX_TALLY 15     /* クリア時、残り時間を得点へ換える刻み (チチチ) */
 #define SFX_CART  16     /* 鉱車が升をひとつ越えた (ゴト) */
+#define SFX_CHAINEND 17  /* 連鎖の窓が閉じた (チン…と降りる2音) */
+#define SFX_READY 18     /* 鉱脈の下ごしらえが整った (駆け上がる3音) */
 /* **効果音の数。表の要素数と必ず一致させること。**
    入口の範囲判定をこれで書く。以前は `id > SFX_COAL` と特定の音の名前で
    書いてあり、あとから足した SFX_CAVEIN が**一度も鳴らないまま**になっていた。 */
-#define SFX_N     17
+#define SFX_N     19
 void snd_sfx(uint8_t id);
 /* 音程を n 半音ぶん上げて鳴らす。コンボで音が上がっていく演出に使う。 */
 void snd_sfx_up(uint8_t id, uint8_t n);
@@ -57,7 +59,7 @@ extern const uint8_t end_a[], end_b[], end_c[];
 extern const uint8_t fan_a[], fan_b[], fan_c[];
 extern const uint8_t miss_a[], miss_b[], miss_c[];
 extern const uint8_t hurry_a[], hurry_b[], hurry_c[];
-extern const uint8_t sfx_dig[], sfx_pick[], sfx_set[], sfx_boom[], sfx_miss[], sfx_mine[], sfx_nope[], sfx_break[], sfx_coal[], sfx_cavein[], sfx_click[], sfx_wood[], sfx_gush[], sfx_drip[], sfx_seal[], sfx_tally[], sfx_cart[];
+extern const uint8_t sfx_dig[], sfx_pick[], sfx_set[], sfx_boom[], sfx_miss[], sfx_mine[], sfx_nope[], sfx_break[], sfx_coal[], sfx_cavein[], sfx_click[], sfx_wood[], sfx_gush[], sfx_drip[], sfx_seal[], sfx_tally[], sfx_cart[], sfx_chainend[], sfx_ready[];
 
 #endif
 

@@ -311,6 +311,15 @@ void coal_shake_tick(void)
     if (combo_t && !rock_busy()) {
         combo_t--;
         if (!combo_t) {
+            /* **連鎖が黙って終わらないようにする** (2026-11-20)。窓が閉じる瞬間は
+               何の合図も無く、「まだ繋がっているのか、もう切れたのか」が
+               分からなかった (`docs/GAME_RULES.md` §13)。HUD の残り時間の帯が
+               空になるのと同じフレームで、降りる2音を鳴らす。
+               **2連鎖以上のときだけ。** 1個採っただけで毎回鳴らすと、掘っている
+               間じゅう鳴り続けて意味が薄れる。 */
+            if (combo >= 2) {
+                snd_sfx(SFX_CHAINEND);
+            }
             combo = 0;                  /* 連鎖が途切れた */
         }
     }
@@ -711,6 +720,8 @@ void dig_sweep(uint8_t cx, uint8_t cy)
     water_redraw((int8_t)cx, (int8_t)(cy + 1));
     water_redraw((int8_t)(cx - 1), (int8_t)cy);
     water_redraw((int8_t)(cx + 1), (int8_t)cy);
+    /* 仕込んだ鉱脈の下ごしらえが、この1升で揃ったかもしれない (`src/player.c`)。 */
+    vein_ready_check(cx, cy);
 }
 
 /* 16x16 のタイルを1セルへ描く。inset=2 にすると外周2pxを残すので、
