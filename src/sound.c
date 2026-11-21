@@ -7,6 +7,7 @@
  */
 #include "sound.h"
 #include "msx.h"
+#include "game.h"      /* 連鎖のダッキング (`chain_duck()`) */
 
 /* **曲データは自前のセグメント (MUSIC_SEG) にある。** リンクは 0x2000 番地で、
    実行時は窓の中 (0xA000) に見える。曲を指すポインタはこれで読み替える。 */
@@ -323,6 +324,10 @@ uint8_t snd_busy(void)
 static uint8_t music_step(void)
 {
     uint8_t i, note, ended = 0;
+    /* 連鎖のダッキング。**引く段数を決めるのは固定領域の `chain_duck()`**
+       (`src/field.c`)。ここは RAM 実行で空きが数十バイトしかないので、
+       組み立てを向こうへ置いて、こちらは引くだけにしてある。 */
+    uint8_t du = chain_duck();
     for (i = 0; i < 3; i++) {
         if (ch_left[i] == 0) {
             note = *ch_p[i]++;
@@ -368,6 +373,7 @@ static uint8_t music_step(void)
             uint8_t v = (uint8_t)(ch_note[i] ? ch_vol0[i] : 0);
             uint8_t d = (uint8_t)(ch_t[i] >> ch_dec[i]);
             v = (uint8_t)((d >= v) ? 0 : (v - d));
+            v = (uint8_t)((du >= v) ? 0 : (v - du));   /* 連鎖のダッキング */
             if (v != ch_lastvol[i]) {      /* 同じ音量を毎フレーム書き直さない */
                 ch_lastvol[i] = v;
                 PSG_W(8 + i, v);

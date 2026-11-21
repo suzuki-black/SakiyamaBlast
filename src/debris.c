@@ -34,10 +34,17 @@ void debris_clear(void)
  */
 void debris_spawn(uint8_t cx, uint8_t cy)
 {
-    static const int8_t vx[3] = { -2, 2, 0 };
-    static const int8_t vy[3] = { -2, -1, -3 };
-    uint8_t i, n = 0;
-    for (i = 0; i < DEBRIS_MAX && n < 3; i++) {
+    /* **連鎖が深いほど枚数が増える。** 3連鎖で4枚、4連鎖で5枚、5連鎖以上で6枚。
+       後ろの3枚は散り方も強くしてあるので、枚数だけでなく弾け方も派手になる。
+       **変数は1バイトも増えていない**: 上限を `combo` から決めるだけで、配列は
+       もとの `DEBRIS_MAX` 本のまま。スプライトの面も確保済みのぶんに収まる。 */
+    static const int8_t vx[DEBRIS_MAX] = { -2,  2,  0, -3,  3,  1 };
+    static const int8_t vy[DEBRIS_MAX] = { -2, -1, -3, -3, -2, -4 };
+    uint8_t i, n = 0, lim = 3;
+    if (combo > 2) {
+        lim = (uint8_t)(combo > 5 ? DEBRIS_MAX : combo + 1);
+    }
+    for (i = 0; i < DEBRIS_MAX && n < lim; i++) {
         if (db_t[i]) {
             continue;                          /* 使用中 */
         }

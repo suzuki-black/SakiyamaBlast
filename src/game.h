@@ -260,6 +260,11 @@ uint8_t  lv_chutes(void);      /* この面に置く樋の枚数 */
    格闘ゲームやアクションで最も効く技法で、殴った感触はここで決まる。 */
 #define HITSTOP_BASE   2      /* 1個目で止めるフレーム数 */
 #define HITSTOP_MAX    7      /* 連鎖が伸びたときの上限 */
+/* 連鎖のあいだ BGM を引く段数の上限 (PSG の音量は16段)。実際の引き幅は
+   `hitstop - HITSTOP_BASE` なので、2連鎖=2段 … 5連鎖以上でこの値になる。
+   引く長さもヒットストップと同じ (`chain_duck()` / `src/sound.c`)。 */
+#define CHAIN_DUCK     (HITSTOP_MAX - HITSTOP_BASE)
+uint8_t chain_duck(void);     /* いま引く段数 (`src/field.c`)。0 = 引かない */
 extern uint8_t hitstop;
 extern uint8_t combo;         /* 直前の連鎖で採った数。HUD 表示用 */
 extern uint8_t combo_t;       /* HUD に出しておく残り時間 */
@@ -693,6 +698,11 @@ uint8_t player_cell_r(void);
    白飛ばしならどの色からでも効く。 */
 #define FLASH_CAVEIN  6       /* 光らせるフレーム数 */
 #define FLASH_CHAIN_MAX 10    /* 連鎖の閃光の上限。深くても長すぎないように */
+/* 区切りの瞬間も同じ仕掛けで出す。**向きを逆にしてある。**
+   クリアは坑が明るくなり (抜けた)、ミスは灯りが落ちる (消えた)。
+   どちらも落盤の閃光より長い。一瞬だと「事件」に見えて、区切りに読めない。 */
+#define FLASH_CLEAR  40       /* クリアの瞬間、坑が白く明るくなる */
+#define FLASH_MISS   45       /* ミスの瞬間、土が真っ暗になる */
 void    field_flash(uint8_t frames, uint8_t lvl);   /* 土の色を lvl へ飛ばして戻す */
 
 extern uint8_t rock_state[ROCK_MAX];

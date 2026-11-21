@@ -194,13 +194,46 @@ void cavein_flash(void)
 
 void cavein_flash_tick(void)
 {
-    if (!flash_t) {
+    if (flash_t) {
+        flash_t--;
+        if (!flash_t) {
+            set_dirt_palette();      /* 面ごとの土の色へ戻す (連鎖中なら熱が乗る) */
+        }
         return;
     }
-    flash_t--;
-    if (!flash_t) {
-        set_dirt_palette();          /* 面ごとの土の色へ戻す */
+    /* 閃光が出ていない間は、連鎖の熱を毎フレーム焼き直す。`heat_now()` が
+       窓の残りで下がっていくので、何も覚えずに「ゆっくり冷める」が出る。
+       連鎖が切れた最後の1回は `coal_shake_tick()` (`src/field.c`) が呼ぶ。 */
+    if (combo) {
+        set_dirt_palette();
     }
+}
+
+/*
+ * 連鎖の熱。**深いほど熱く、窓が閉じるにつれて冷めていく。**
+ *
+ * 連鎖の3秒は帯と音で出したが、どちらも画面の隅にある。土そのものが熱を持てば、
+ * 手元を見ているあいだも「まだ続いている」が視界に入る。
+ *
+ * **控えを1バイトも持たない。** `combo`(深さ) と `combo_t`(窓の残り) から毎フレーム
+ * 作り直すだけなので、冷ます途中の値をどこにも覚えなくてよい。変数の領域は
+ * もう空いていない (`CLAUDE.md`)。
+ *
+ * 返すのは 0..4。`combo_t >> 5` が 5,4,3,2,1,0 と落ちていくので、3秒かけて
+ * 5段で冷める。`combo - 1` で頭を押さえてあるので、2連鎖は 1段までしか熱くならない。
+ */
+static uint8_t heat_now(void)
+{
+    uint8_t d, w;
+    if (combo < 2) {
+        return 0;                    /* 1個採っただけでは熱を持たせない */
+    }
+    d = (uint8_t)(combo - 1);
+    w = (uint8_t)(combo_t >> 5);
+    if (d > w) {
+        d = w;
+    }
+    return (d > 4) ? 4 : d;
 }
 
 /*
@@ -224,18 +257,35 @@ void set_dirt_palette(void)
        **明度で 0.9〜1.0 の差**を付けてある (明度 = 0.3R + 0.59G + 0.11B)。
        **第五坑だけ逆に明るいほう**を使う。あそこの土はもう闇に近く、暗いほうへ
        振ると掘った坑道 (黒) と見分けがつかなくなる。 */
-    switch (STAGE_ACT(stage)) {
-    case 1:  vdp_set_palette(COL_DIRT, 4, 2, 1);          /* 第一坑 炭層まじりの茶 */
-             vdp_set_palette(COL_DIRT2, 3, 1, 1); break;
-    case 2:  vdp_set_palette(COL_DIRT, 3, 3, 2);          /* 第二坑 硬い岩盤の灰 */
-             vdp_set_palette(COL_DIRT2, 2, 2, 1); break;
-    case 3:  vdp_set_palette(COL_DIRT, 2, 2, 4);          /* 第三坑 湧水を含む青 */
-             vdp_set_palette(COL_DIRT2, 1, 1, 3); break;
-    case 4:  vdp_set_palette(COL_DIRT, 2, 1, 3);          /* 第四坑 深い藍 */
-             vdp_set_palette(COL_DIRT2, 1, 0, 2); break;
-    default: vdp_set_palette(COL_DIRT, 1, 1, 2);          /* 第五坑 ほとんど闇 */
-             vdp_set_palette(COL_DIRT2, 2, 2, 3); break;
+    /* **幕ごとの2色は表にしてある。** 連鎖の熱 (`heat_now()`) を足すのに、
+       書いた値そのものが要るため。 */
+    static const uint8_t dirt_pal[5][6] = {
+        { 4, 2, 1,   3, 1, 1 },      /* 第一坑 炭層まじりの茶 */
+        { 3, 3, 2,   2, 2, 1 },      /* 第二坑 硬い岩盤の灰 */
+        { 2, 2, 4,   1, 1, 3 },      /* 第三坑 湧水を含む青 */
+        { 2, 1, 3,   1, 0, 2 },      /* 第四坑 深い藍 */
+        { 1, 1, 2,   2, 2, 3 },      /* 第五坑 ほとんど闇 */
+    };
+    const uint8_t *p;
+    uint8_t m, g, a = STAGE_ACT(stage), h = heat_now();
+    if (a > 5) {
+        a = 5;                       /* 裏面の深い面もここへ落とす (元の default) */
     }
+    p = dirt_pal[a - 1];
+    /* **7 で頭打ちさせない。** 地色と粒のうち赤の大きいほうが 7 に当たると、
+       もう一方だけが伸びて**2色の明度差が潰れる**。第一坑で測ったら 0.89 → 0.59 まで
+       詰まって、熱いときほど粒が見えなくなっていた。熱の上限を余裕のぶんに
+       抑えれば、両方が同じだけ上がるので差はそのまま残る。 */
+    m = (uint8_t)(p[0] > p[3] ? p[0] : p[3]);
+    if (h > (uint8_t)(7 - m)) {
+        h = (uint8_t)(7 - m);
+    }
+    g = (uint8_t)(h >> 1);
+    /* **熱は赤を主に、緑を半分だけ上げる。** 青は触らない。赤と緑が上がるぶん
+       明度 (0.3R + 0.59G + 0.11B) も必ず上がるので、色相の差が見えない目でも
+       「明るくなった」として伝わる。 */
+    vdp_set_palette(COL_DIRT,  (uint8_t)(p[0] + h), (uint8_t)(p[1] + g), p[2]);
+    vdp_set_palette(COL_DIRT2, (uint8_t)(p[3] + h), (uint8_t)(p[4] + g), p[5]);
     switch (STAGE_SHIFT(stage)) {
     case 1:  vdp_set_palette(COL_HUD, 1, 2, 2); break;    /* 一番方 朝 */
     case 2:  vdp_set_palette(COL_HUD, 2, 2, 1); break;    /* 二番方 昼 */

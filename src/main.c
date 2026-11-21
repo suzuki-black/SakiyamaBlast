@@ -649,6 +649,7 @@ void main(void)
         if (state == ST_MISS) {
             /* ミスした瞬間はその場で止め、短いジングルを鳴らし切る */
             draw_actors();
+            cavein_flash_tick();     /* 落ちた灯りを戻す (FLASH_MISS フレーム後) */
             if (!snd_busy()) {
                 hide_stage_msg();
                 if (lives <= 1) {
@@ -718,6 +719,7 @@ void main(void)
         if (state == ST_CLEAR) {
             /* 自機も敵もその場で停止したまま、ファンファーレが終わるのを待つ */
             draw_actors();
+            cavein_flash_tick();     /* 明るくした坑を戻す (FLASH_CLEAR フレーム後) */
             if (!snd_busy()) {
                 /* **ファンファーレの後に、残り時間を得点へ換える。**
                    数字が高速に減り、刻み音と一緒にスコアが上がる。
@@ -802,6 +804,10 @@ void main(void)
                     msg_c0 = 1;         /* 表示は無いので消す範囲も空に */
                     msg_c1 = 0;
                 }
+                /* **灯りが落ちる。** クリアの逆向き。土を真っ暗にして、
+                   ジングルの間そのまま見せ、戻るときに坑が戻ってくる。 */
+                combo = 0;
+                field_flash(FLASH_MISS, 0);
                 state = ST_MISS;
             }
         } else if (coal_left == 0 && rock_busy()) {
@@ -816,6 +822,13 @@ void main(void)
             score_add((uint16_t)dug_pct * PTS_DUG_PCT);
             snd_stop();
             snd_play_fanfare();
+            /* **抜けた瞬間、坑が明るくなる。** ここまでファンファーレだけで、
+               画面は止まる以外に何も起きていなかった。土のパレットを白へ飛ばす
+               だけなので1ドットも描かず、fps にも響かない。
+               `combo` を落としておくのは、戻るときに連鎖の熱が乗らないように
+               するため (`set_dirt_palette()` / `src/levels.c`)。 */
+            combo = 0;
+            field_flash(FLASH_CLEAR, 7);
             state = ST_CLEAR;
         } else if (!rock_busy() && stage_stuck()) {
             /* **盤面がもう採り切れない。** 残りを採る手が無くなった形を見つけたら、

@@ -18,6 +18,31 @@ uint8_t  hitstop;
 uint8_t  combo_t;               /* HUD に連鎖数を出しておく残り時間 */
 uint16_t dug_n;
 uint16_t dug_n0;
+
+/*
+ * 連鎖のあいだ BGM を引く段数 (PSG の音量は16段)。`music_step()` が毎回呼ぶ。
+ *
+ * **置き場は固定領域。** 音のドライバ (`src/sound.c`) は RAM 実行で、空きが
+ * 数十バイトしかない (`CLAUDE.md`)。組み立てをこちらへ置き、向こうは引くだけに
+ * してある。これを `music_step()` の中に書いたときは RAM を48バイト食った。
+ *
+ * 引く量も長さも `hitstop` から取る。あれは連鎖が深いほど大きく長いので、
+ * **控えを1バイトも持たずに「深い連鎖ほど強く、長く引く」**が出る。
+ * 1個採っただけ (`combo` が 1) では引かない。掘っている間じゅう音量が波打って、
+ * かえって落ち着かなくなる。
+ *
+ * **`HITSTOP_BASE` を引いてから使う。** `hitstop` をそのまま使うと、2連鎖でも
+ * いきなり4段引くことになる。openMSX で測ったら3声とも平均が半分まで落ちて、
+ * ダッキングというより曲が消えていた。引いておくと 2連鎖=2段 … 5連鎖以上=5段
+ * (`CHAIN_DUCK`) と、深さがそのまま引き幅になる。
+ */
+uint8_t chain_duck(void)
+{
+    if (hitstop <= HITSTOP_BASE || combo < 2) {
+        return 0;
+    }
+    return (uint8_t)(hitstop - HITSTOP_BASE);
+}
 uint8_t  dug_pct;
 uint8_t  stage;
 uint8_t  start_c, start_r;
@@ -321,6 +346,9 @@ void coal_shake_tick(void)
                 snd_sfx(SFX_CHAINEND);
             }
             combo = 0;                  /* 連鎖が途切れた */
+            /* 土の熱を落とす最後の1回。熱は `combo` から毎フレーム作り直して
+               いるので、0 にしたあと一度書けば元の色へ戻る (`src/levels.c`)。 */
+            set_dirt_palette();
         }
     }
 
