@@ -138,8 +138,11 @@ int8_t rock_at(int8_t cx, int8_t cy)
     return -1;
 }
 
-/* 落下中の岩は支えにならない。静止している岩だけを支えとして数える。 */
-static uint8_t rock_solid_at(int8_t cx, int8_t cy)
+/* 落下中の岩は支えにならない。静止している岩だけを支えとして数える。
+   **`static` を外してある。** 貫く先の予告 (`fall_preview()`) が落下の継続条件を
+   そのまま使うため。同じ式を2か所に書くと、片方だけ直したときに予告が嘘をつく。
+   外しても fps は変わらないことを openMSX で確かめてある。 */
+uint8_t rock_solid_at(int8_t cx, int8_t cy)
 {
     int8_t i = rock_at(cx, cy);
     if (i < 0) {
@@ -522,6 +525,11 @@ void rock_collapse(void)
            数フレームの差**で板の取り合いの勝敗が決まっていた。
            同時なら全員が同じ速さで降りるので、勝敗は**経路の升数**だけで決まる。 */
         jig_t[i] = ROCK_JIG_FRAMES;
+        /* **落盤でも貫く先を見せる** (`src/player.c`)。ここは `rock_update()` を
+           通さずに直接 `ROCK_JIG` にしているので、向こうの入口では拾えない。
+           落盤は盤面の岩が一斉に動く最大の事件で、**いちばん読ませたい瞬間**。
+           この関数は落盤1回につき1度しか走らないので、毎フレームの負担は無い。 */
+        fall_preview(i, 1);
     }
     snd_sfx(SFX_CAVEIN);   /* 盤面全体が動くので、通常の破砕音とは別の合図を鳴らす */
     water_start();         /* 第三坑では、天盤が落ちると同時に熱水が噴き出す */
@@ -579,6 +587,19 @@ void rock_update(void)
             continue;
         }
         if (supported(i)) {
+            /* **すでに静止しているならここで抜ける。** この枝は毎フレーム、
+               置いてあるだけの岩すべてが通る。以前は常に3本書き直していた。
+               先に抜けると、下の「揺れていたか」を見る1回ぶんが帳消しになる
+               (openMSX で実測。入れる前と同じ 50.00 fps)。 */
+            if (rock_state[i] == ROCK_WAIT) {
+                pushed[i] = 0;
+                continue;
+            }
+            /* 揺れていたのに支えが戻った = 落ちない。**予告を消す**
+               (落ちた場合は貫いた升が描き直されるので消す必要が無い)。 */
+            if (rock_state[i] == ROCK_JIG) {
+                fall_preview(i, 0);
+            }
             rock_state[i] = ROCK_WAIT;
             jig_t[i] = 0;
             pushed[i] = 0;
@@ -587,6 +608,9 @@ void rock_update(void)
         if (rock_state[i] != ROCK_JIG) {
             rock_state[i] = ROCK_JIG;
             jig_t[i] = (uint8_t)(pushed[i] ? ROCK_JIG_PUSH : ROCK_JIG_FRAMES);
+            /* **揺れ始めた瞬間に、貫く先を見せる** (`src/player.c`)。
+               落ちる前に「この岩がどこまで行って何を採るか」を読ませる。 */
+            fall_preview(i, 1);
         } else {
             jig_t[i]--;
             if (jig_t[i] == 0) {
