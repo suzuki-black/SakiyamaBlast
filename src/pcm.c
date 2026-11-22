@@ -34,6 +34,7 @@
 #include "haze.h"
 #include "taiko.h"
 #include "whistle.h"
+#include "koe.h"
 
 uint8_t  pcm_hw;        /* turbo R か (PCM があるのは turbo R だけ) */
 uint8_t  pcm_use;       /* 検出 && 設定 */
@@ -65,7 +66,12 @@ void pcm_detect(void)
 
 /*
  * 波形を1本流し始める。**割り込みが見るのは pcm_play で、0 以外なら再生中。**
- * tag はその値で、1 = 太鼓 (次の拍に奪われてよい) / 2 = 汽笛 (奪わせない)。
+ * tag はその値で、1 = 太鼓 (次の拍に奪われてよい) / 2 = 汽笛 / 3 = 掛け声
+ * (後の2つは奪わせない)。
+ *
+ * **tag は置き場も決めている。** 波形の ROM セグメントを控える変数が作れない
+ * (0xC000- に1バイトも空きが無い) ので、`src/lowlevel.s` が tag を見て
+ * TAIKO_SEG と KOE_SEG を選ぶ。**値を増やすときは向こうも直すこと。**
  */
 static void pcm_start(uint16_t off, uint16_t len, uint8_t tag)
 {
@@ -88,10 +94,10 @@ static void pcm_start(uint16_t off, uint16_t len, uint8_t tag)
  */
 void pcm_hit(uint8_t kind)
 {
-    /* **汽笛が鳴っている間は譲らない。** 割り込みは1本しか張れないので、
-       拍が来るたびに奪われると汽笛が 78ms で切れて用をなさない。
-       太鼓のほうを捨てる (タイトルの2秒だけのこと)。 */
-    if (!pcm_use || pcm_play == 2 || kind == 0 || kind > 3) {
+    /* **汽笛と掛け声が鳴っている間は譲らない。** 割り込みは1本しか張れないので、
+       拍が来るたびに奪われると汽笛が 78ms で切れて用をなさない。掛け声も同じで、
+       5連鎖の瞬間は必ず拍と重なる。太鼓のほうを捨てる。 */
+    if (!pcm_use || pcm_play >= 2 || kind == 0 || kind > 3) {
         return;
     }
     pcm_start(taiko_off[kind], taiko_len[kind], 1);
@@ -114,4 +120,28 @@ void pcm_whistle(void)
         return;
     }
     pcm_start(WHISTLE_OFF, WHISTLE_LEN, 2);
+}
+
+/*
+ * **坑夫の掛け声。turbo R だけ。** 5連鎖の瞬間に1回だけ重ねる。
+ *
+ * 汽笛（タイトルで1回）と違って**遊んでいる最中に鳴る**ので、置き場を分けた。
+ * 汽笛が和太鼓と同じセグメントの残り 660バイト（0.18秒）に入らないため。
+ * 専用のセグメントを1枚使い、`src/lowlevel.s` が tag 3 を見てそちらへ窓を向ける。
+ *
+ * **語は出せない。** 刻みが 3,655Hz でナイキストが 1,827Hz しかなく、/i/ の
+ * 第2フォルマント（2,300Hz）も子音の摩擦（4k〜8kHz）も乗らない。だから
+ * /o/ + /a/ の2音節で、語ではなく「人が叫んだ」手触りだけを出している
+ * （`tools/gen_koe.py`）。
+ *
+ * **汽笛との取り合いは見ない。** 汽笛はタイトルの頭だけ、掛け声は遊んでいる
+ * 最中だけなので重ならない。このモジュールは RAM 実行側なので、
+ * 起こり得ない場合の判定に領域を使わない。
+ */
+void pcm_koe(void)
+{
+    if (!pcm_use) {
+        return;
+    }
+    pcm_start(0, KOE_LEN, 3);
 }

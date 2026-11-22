@@ -261,8 +261,11 @@ static void draw_coal_left(void)
     buf[0] = 'C'; buf[1] = 'O'; buf[2] = 'A'; buf[3] = 'L'; buf[4] = ' ';
     n = (uint8_t)(5 + text_u8(&buf[5], coal_left));
     buf[n] = 0;
+    /* **残り1つから予告色に変える。** 0 になるのはクリアの瞬間だけで一瞬しか
+       見えないので、以前の「0 で色が変わる」はほぼ誰にも見えていなかった。
+       1 で変えると「あと1つ」の合図 (`last_coal_cue()`) と同じ瞬間に色が動く。 */
     text_draw(COAL_X + 16, ROW_B + 2, buf,
-              (uint8_t)(coal_left ? COL_WHITE : COL_FUSE), COL_HUD, 1);
+              (uint8_t)(coal_left > 1 ? COL_WHITE : COL_FUSE), COL_HUD, 1);
     h_coal = coal_left;
 }
 

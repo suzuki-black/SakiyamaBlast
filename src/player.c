@@ -128,7 +128,14 @@ static void do_swing(uint8_t pow)
         for (k = 0; k < pow; k++) {
             coal_hit(cx, cy);       /* 割れたあとは cell_coal が偽になる */
         }
-        hit = 1;
+        /* **硬磐だけは「当たった音」を重ねない** (2026-11-22)。`coal_hit()` が
+           専用の「カチン」(`SFX_HARD`) を鳴らすのに、ここで `SFX_MINE` を重ねると
+           優先度が上なので必ず勝ってしまい、**硬磐がふつうの黒ダイヤと
+           同じ音で鳴っていた** —— つるはしが通らない升だと耳で分からなかった。
+           2 は「当たったが、こちらでは鳴らさない」の印。敵や支柱に同時に
+           当たったときは下で 1 へ戻るので、そちらの音は従来どおり鳴る。 */
+        hit = (uint8_t)((coal[(uint16_t)(uint8_t)cy * COLS + (uint8_t)cx]
+                         == COAL_HARD) ? 2 : 1);
     }
     if (enemy_stun_at(cx, cy, fdx, fdy, pow)) {
         hit = 1;
@@ -138,11 +145,11 @@ static void do_swing(uint8_t pow)
     if (rock_prop_break(cx, cy)) {
         hit = 1;
     }
-    if (hit) {
+    if (hit == 1) {
         snd_sfx_up(SFX_MINE, (uint8_t)((pow - 1) * 4));   /* 溜めるほど高く鳴る */
-    } else {
+    } else if (!hit) {
         snd_sfx(SFX_NOPE);          /* 空振り。当たった音とは別にする */
-    }
+    }                               /* 2 = 硬磐。coal_hit() の「カチン」に任せる */
 }
 
 void player_pick(uint8_t held)
@@ -663,6 +670,36 @@ void player_update(void)
         dig_sweep((uint8_t)(px >> 4), (uint8_t)(py >> 4));
         if (chewing) {
             snd_sfx(SFX_DIG);          /* 1セル掘り切るごとに鳴らす */
+        }
+    }
+}
+
+/*
+ * **「あと1つ」の合図** (2026-11-22)。盤面の黒ダイヤが残り1つになった瞬間に、
+ * 専用の音を鳴らし、その最後の1つを光らせる。
+ *
+ * **狙いはクリア条件を教えること。** 本作のクリアは「掘削率」ではなく
+ * 「盤面の黒ダイヤを全部採ること」だが、**それを言葉以外で言う場面が無かった**
+ * (`docs/GAME_RULES.md` §13)。残り1つという事件そのものを合図にすれば、
+ * 一度遊べば規則のほうが分かる。HUD の残数も、ここから予告色に変わる
+ * (`draw_coal_left()` / `src/hud.c`)。
+ *
+ * **盤面を1回だけ走査する。** 毎フレームの走査は禁物だが
+ * (176升で Z80 が 50.05 → 40.85 fps まで落ちた前科がある)、ここは
+ * 面に一度しか来ない。`take_one()` が `coal[i]` を 0 にしてから
+ * `coal_left` を減らすので、**この時点で残っている非ゼロの升はちょうど1つ**。
+ *
+ * **控えを持たない。** 光らせるのは `cell_pulse()` に任せる。あれは採掘の閃光の
+ * 消去機構へ相乗りするので、消すための変数が要らない (`src/field.c`)。
+ */
+void last_coal_cue(void)
+{
+    uint16_t i;
+    snd_sfx(SFX_LAST);
+    for (i = 0; i < NCELL; i++) {
+        if (coal[i]) {
+            cell_pulse((uint8_t)(i & 15), (uint8_t)(i >> 4));
+            return;
         }
     }
 }

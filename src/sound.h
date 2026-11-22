@@ -43,10 +43,16 @@ uint8_t snd_busy(void);          /* ファンファーレが鳴っている間�
 #define SFX_CART  16     /* 鉱車が升をひとつ越えた (ゴト) */
 #define SFX_CHAINEND 17  /* 連鎖の窓が閉じた (チン…と降りる2音) */
 #define SFX_READY 18     /* 鉱脈の下ごしらえが整った (駆け上がる3音) */
+#define SFX_LAST  19     /* 盤面の黒ダイヤが残り1つになった (同じ高さで2回) */
+/* **硬磐を叩いた (カチン)。** ここは以前 SFX_NOPE を鳴らしていたが、あれは
+   「投げられないときの空振り」と同じ音で、**「掘れないもの」と「何も無い」が
+   耳で区別できなかった**。モード2 (トーン+ノイズ = 金属音) で、岩でなければ
+   どうにもならないことを伝える。 */
+#define SFX_HARD  20
 /* **効果音の数。表の要素数と必ず一致させること。**
    入口の範囲判定をこれで書く。以前は `id > SFX_COAL` と特定の音の名前で
    書いてあり、あとから足した SFX_CAVEIN が**一度も鳴らないまま**になっていた。 */
-#define SFX_N     19
+#define SFX_N     21
 void snd_sfx(uint8_t id);
 /* 音程を n 半音ぶん上げて鳴らす。コンボで音が上がっていく演出に使う。 */
 void snd_sfx_up(uint8_t id, uint8_t n);
@@ -59,7 +65,7 @@ extern const uint8_t end_a[], end_b[], end_c[];
 extern const uint8_t fan_a[], fan_b[], fan_c[];
 extern const uint8_t miss_a[], miss_b[], miss_c[];
 extern const uint8_t hurry_a[], hurry_b[], hurry_c[];
-extern const uint8_t sfx_dig[], sfx_pick[], sfx_set[], sfx_boom[], sfx_miss[], sfx_mine[], sfx_nope[], sfx_break[], sfx_coal[], sfx_cavein[], sfx_click[], sfx_wood[], sfx_gush[], sfx_drip[], sfx_seal[], sfx_tally[], sfx_cart[], sfx_chainend[], sfx_ready[];
+extern const uint8_t sfx_dig[], sfx_pick[], sfx_set[], sfx_boom[], sfx_miss[], sfx_mine[], sfx_nope[], sfx_break[], sfx_coal[], sfx_cavein[], sfx_click[], sfx_wood[], sfx_gush[], sfx_drip[], sfx_seal[], sfx_tally[], sfx_cart[], sfx_chainend[], sfx_ready[], sfx_last[], sfx_hard[];
 
 #endif
 
@@ -81,9 +87,12 @@ void opll_all_off(void);
    ドラムの拍に太鼓を重ねる。鳴らすのは走査線割り込み (src/lowlevel.s)。 */
 extern uint8_t pcm_hw;     /* turbo R か */
 extern uint8_t pcm_use;    /* 検出済み && 設定が ON */
-extern uint8_t pcm_play;   /* 0=止 1=太鼓 2=汽笛(奪わせない)。割り込みが見る */
+/* 0=止 1=太鼓 2=汽笛 3=掛け声 (後の2つは奪わせない)。割り込みが見る。
+   **この値は波形の ROM セグメントも決めている** (src/lowlevel.s)。 */
+extern uint8_t pcm_play;
 void pcm_detect(void);
 void pcm_apply(void);
 void pcm_hit(uint8_t kind);   /* 1=ドン(宮太鼓) 2=タン(締太鼓) 3=カッ(縁打ち) */
 void pcm_whistle(void);       /* 炭鉱の汽笛。タイトルの頭で1回 */
+void pcm_koe(void);           /* 坑夫の掛け声。5連鎖で1回 */
 void pcm_ctrl(uint8_t v) __z88dk_fastcall;

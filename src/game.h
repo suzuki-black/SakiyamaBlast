@@ -238,6 +238,13 @@ uint8_t  lv_chutes(void);      /* この面に置く樋の枚数 */
 #define PILLAR_MAX     2
 /* 割れた瞬間に画面を縦へ揺らす (R#18 = SET ADJUST)。 */
 #define COAL_SHAKE_FRAMES 10
+/* 落盤の予兆。柱が消えてから岩が落ち始めるまでは `ROCK_JIG_FRAMES` = 45フレーム
+   あって、その間**画面のどこにも「天盤が動いた」と書かれていない**。音 (`SFX_CAVEIN`)
+   と白飛び (`cavein_flash()`) は出ているが、どちらも一瞬で、岩が落ちてくる前に
+   消えてしまう。`COAL_SHAKE_FRAMES` を越える値にすると `coal_shake_tick()` が
+   横揺れも足すので、**ふつうに割ったときの縦揺れとは別の揺れ**になる。
+   24フレーム = 0.4秒。連鎖7で出る揺れと同じ長さなので、速度は測ってある。 */
+#define CAVEIN_RUMBLE 24
 /* 採掘した瞬間、その升を光らせる。割ったとき (画面揺れ) とは別の演出で、
    「割る」と「手に入れる」を分けて見せる。 */
 #define COAL_GET_FRAMES 9
@@ -622,6 +629,9 @@ uint8_t stage_stuck(void);
 /* 掘った1升で鉱脈の下ごしらえが揃ったか見て、揃っていれば合図を鳴らす
    (`src/player.c`)。`dig_sweep()` から呼ぶ。 */
 void    vein_ready_check(uint8_t cx, uint8_t cy);
+/* 盤面の黒ダイヤが残り1つになった瞬間の合図 (`src/player.c`)。`take_one()` から
+   呼ぶ。盤面を1回だけ走査して、最後の1つを光らせ、専用の音を鳴らす。 */
+void    last_coal_cue(void);
 /* 岩 i が貫いて採る黒ダイヤに縦の筋を引く (`src/player.c`)。on=0 で消す。
    揺れ始めで出し、落ちずに済んだときだけ消す。`rock_update()` と
    `rock_collapse()` の両方から呼ぶ (落盤は前者を通らない)。 */
@@ -711,6 +721,9 @@ uint8_t player_cell_r(void);
 #define FLASH_CLEAR  40       /* クリアの瞬間、坑が白く明るくなる */
 #define FLASH_MISS   45       /* ミスの瞬間、土が真っ暗になる */
 void    field_flash(uint8_t frames, uint8_t lvl);   /* 土の色を lvl へ飛ばして戻す */
+/* その升を1つ光らせる (`src/field.c`)。消すのは採掘の閃光の機構に相乗りするので、
+   呼び手は控えを持たなくてよい。 */
+void    cell_pulse(uint8_t cx, uint8_t cy);
 
 extern uint8_t rock_state[ROCK_MAX];
 extern uint8_t rock_x[ROCK_MAX], rock_y[ROCK_MAX];

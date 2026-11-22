@@ -43,7 +43,8 @@ ASC8_8000	= 0x7000		; 0x8000-0x9FFF のバンクレジスタ (2枚目の窓)
 ASC8_A000	= 0x7800		; 0xA000-0xBFFF のバンクレジスタ
 PCM_DATA	= 0xA4			; turbo R の PCM データ
 PCM_CTRL	= 0xA5			; 同 制御 (bit0 BUFF / bit1 MUTE)
-TAIKO_SEG	= 12			; 和太鼓の波形を置いた ROM セグメント
+TAIKO_SEG	= 12			; 和太鼓と汽笛の波形を置いた ROM セグメント
+KOE_SEG		= 24			; 掛け声の波形 (別のセグメントを1枚まるごと)
 
 	.area _CODE
 
@@ -385,9 +386,17 @@ _haze_isr:
 	ld	a, (#_pcm_play)
 	or	a, a
 	jr	Z, haze_bands
+	; **置き場は tag から引く。** 新しい変数は作れない (0xC000- に1バイトも
+	; 空きが無い) ので、_pcm_play の値そのものでセグメントを選ぶ。
+	; tag 1=太鼓 / 2=汽笛 … TAIKO_SEG、tag 3=掛け声 … KOE_SEG。
+	; `ld a,(nn)` はフラグを変えないので、cp の結果はその下まで生きている。
+	cp	a, #3
 	ld	a, (#_bank_cur)
 	ld	c, a			; 戻す先を控える
 	ld	a, #TAIKO_SEG
+	jr	NZ, pcm_seg_ok
+	ld	a, #KOE_SEG
+pcm_seg_ok:
 	ld	(#ASC8_A000), a
 	ld	hl, (#_pcm_src)
 	ld	a, (hl)

@@ -70,9 +70,13 @@ BANKED_SRC := \
 # タイトル画像を読んでいる最中 (title_draw) に呼ばれても見えている。
 # **title.c は固定領域へ戻した** (2026-10-25)。固定領域も窓の切り替えでは消えないので
 # 条件を満たす。RAM 実行の空きが6バイトになり、裏面のガス判定が入らなくなったため。
+# **opll.c はここから PLAYCODE へ移した** (2026-11-22)。掛け声 (pcm_koe) を入れて
+# RAM 実行の空きが 16バイトまで落ちたため。FM は組み立て中に鳴らないので条件を満たす
+# (tools/win2check.py が検査する)。移したあと、タイトルでもプレイ中も FM が鳴って
+# いることを openMSX でポート 0x7C/0x7D への書き込みを数えて確かめた。
 # 起動時に main() が ROM のセグメント8 から写す。
 # **写す前に呼ばれるものは置けない** (crt0 / lowlevel / main の冒頭)。
-RAM_SRC   := $(SRCDIR)/enemy.c $(SRCDIR)/bomb.c $(SRCDIR)/sound.c $(SRCDIR)/opll.c $(SRCDIR)/pcm.c \
+RAM_SRC   := $(SRCDIR)/enemy.c $(SRCDIR)/bomb.c $(SRCDIR)/sound.c $(SRCDIR)/pcm.c \
              $(SRCDIR)/vdp.c $(SRCDIR)/text.c $(SRCDIR)/tlimit.c
 
 # **2枚目の窓 (0x8000-0x9FFF)。オーバーレイ。**
@@ -98,8 +102,11 @@ RAM_SRC   := $(SRCDIR)/enemy.c $(SRCDIR)/bomb.c $(SRCDIR)/sound.c $(SRCDIR)/opll
 # **ending.c はここへ移した** (2026-11-07)。1枚目の窓 (0xA000) は空きが13バイトしか
 # 無く、止まる位置の直しが入らなかった。エンドロールは組み立て中に走らないので
 # PLAYCODE の条件を満たす (タイトル画像の制限もかからない)。
+#
+# **opll.c もここへ移した** (2026-11-22)。RAM 実行の空きを取り戻すため。窓2 は
+# main() の冒頭で PLAYCODE を向けてあるので、**タイトル中も見えている**。
 GEN_SRC   := $(SRCDIR)/stagegen.c
-PLAY2_SRC := $(SRCDIR)/player.c $(SRCDIR)/ending.c
+PLAY2_SRC := $(SRCDIR)/player.c $(SRCDIR)/ending.c $(SRCDIR)/opll.c
 WIN2_SRC   = $(GEN_SRC) $(PLAY2_SRC)
 
 CSRC      := $(wildcard $(SRCDIR)/*.c)
@@ -173,6 +180,13 @@ WHISTLE_BIN := $(BUILDDIR)/whistle.bin
 WHISTLE_H   := $(BUILDDIR)/whistle.h
 # 太鼓と汽笛を繋いだもの。ROM へ入れるのはこちら。
 PCM_BIN     := $(BUILDDIR)/pcm.bin
+# **坑夫の掛け声** (turbo R の PCM 用)。5連鎖で1回鳴る。
+# **こちらは専用セグメントを1枚使う。** 太鼓と汽笛で seg12 の残りが 660バイト
+# (0.18秒) しか無く、同居させられない。割り込みは pcm_play の tag を見て
+# TAIKO_SEG と KOE_SEG を選び分ける (src/lowlevel.s)。**番号を揃えること。**
+KOE_BIN := $(BUILDDIR)/koe.bin
+KOE_H   := $(BUILDDIR)/koe.h
+KOE_SEG := 24
 # **漢字の字形**。窓から追い出して専用セグメントへ (blob_read で読む)。
 KANJI_BIN := $(BUILDDIR)/kanji.bin
 KANJI_H   := $(BUILDDIR)/kanji.h
@@ -239,10 +253,15 @@ $(PCM_BIN): $(TAIKO_BIN) $(WHISTLE_BIN)
 	  rm -f $@; exit 1; }
 	@echo "PCM: $$(wc -c < $(TAIKO_BIN)) + $$(wc -c < $(WHISTLE_BIN)) = $$(wc -c < $@) / 8192 バイト"
 
+# **掛け声は単独のセグメント。** 太鼓の大きさに依存しない (先頭から置く)。
+# 8192 を超えないかは gen_koe.py 自身が見る。
+$(KOE_BIN) $(KOE_H): tools/gen_koe.py | $(BUILDDIR)
+	python3 tools/gen_koe.py $(KOE_BIN) $(KOE_H)
+
 $(KANJI_BIN) $(KANJI_H): tools/mkkanji.py | $(BUILDDIR)
 	python3 tools/mkkanji.py --bin $(KANJI_BIN) $(KANJI_H)
 
-$(BUILDDIR)/%.rel: $(SRCDIR)/%.c $(HEADERS) $(MAKEFILE) $(TITLE_PAL) $(END_OMOTE_PAL) $(END_URA_PAL) $(ART_SPR) $(ART_TILE) $(PAL_H) $(TAIKO_H) $(WHISTLE_H) $(KANJI_H) | $(BUILDDIR)
+$(BUILDDIR)/%.rel: $(SRCDIR)/%.c $(HEADERS) $(MAKEFILE) $(TITLE_PAL) $(END_OMOTE_PAL) $(END_URA_PAL) $(ART_SPR) $(ART_TILE) $(PAL_H) $(TAIKO_H) $(WHISTLE_H) $(KOE_H) $(KANJI_H) | $(BUILDDIR)
 	$(CC) $(CFLAGS) \
 	  $(if $(filter $<,$(SIZE_SRC)),$(OPT_SIZE),$(OPT_SPEED)) \
 	  $(if $(filter $<,$(MUSIC_SRC)),--codeseg MUSICDATA --constseg MUSICDATA) \
@@ -255,12 +274,12 @@ $(BUILDDIR)/%.rel: $(SRCDIR)/%.c $(HEADERS) $(MAKEFILE) $(TITLE_PAL) $(END_OMOTE
 $(IHX): $(BUILDDIR)/crt0.rel $(AOBJ) $(COBJ)
 	$(CC) $(LDFLAGS) -o $@ $(BUILDDIR)/crt0.rel $(filter-out $(BUILDDIR)/crt0.rel,$(AOBJ)) $(COBJ)
 
-$(ROM): $(IHX) $(TITLE_BIN) $(ART_TILE_BIN) $(ART_SPR_BIN) $(PCM_BIN) $(KANJI_BIN) \
+$(ROM): $(IHX) $(TITLE_BIN) $(ART_TILE_BIN) $(ART_SPR_BIN) $(PCM_BIN) $(KOE_BIN) $(KANJI_BIN) \
         $(END_OMOTE_BIN) $(END_URA_BIN) tools/ihx2rom.py tools/win2check.py
 	@python3 tools/win2check.py
 	python3 tools/ihx2rom.py $(IHX) $(ROM) 256 $(TITLE_SEG):$(TITLE_BIN) \
 	    $(ART_TILE_SEG):$(ART_TILE_BIN) $(ART_SPR_SEG):$(ART_SPR_BIN) \
-	    $(TAIKO_SEG):$(PCM_BIN) $(KANJI_SEG):$(KANJI_BIN) \
+	    $(TAIKO_SEG):$(PCM_BIN) $(KOE_SEG):$(KOE_BIN) $(KANJI_SEG):$(KANJI_BIN) \
 	    $(END_OMOTE_SEG):$(END_OMOTE_BIN) $(END_URA_SEG):$(END_URA_BIN)
 
 run: $(ROM)

@@ -462,12 +462,13 @@ uint8_t coal_hit(int8_t cx, int8_t cy)
         return 0;
     }
     i = (uint16_t)(uint8_t)cy * COLS + (uint8_t)cx;
-    /* **硬磐はつるはしが通らない** (2026-11-08)。耐久も減らさず、「コツン」だけ鳴る
-       (`SFX_NOPE` = 投げられないときの空振りと同じ音)。採れるのは落ちてくる岩が
+    /* **硬磐はつるはしが通らない** (2026-11-08)。耐久も減らさず、「カチン」だけ鳴る
+       (`SFX_HARD` = 金属音。2026-11-22 まで空振りと同じ `SFX_NOPE` を鳴らしていて、
+       **「掘れないもの」と「何も無い」が耳で区別できなかった**)。採れるのは落ちてくる岩が
        貫いたときだけで、そこは `coal_smash()` が耐久を見ずに採るのでそのまま通る。
        **体温は減るので、叩き続けること自体が損**になる (振れば +4)。 */
     if (coal[i] == COAL_HARD) {
-        snd_sfx(SFX_NOPE);
+        snd_sfx(SFX_HARD);
         return 0;
     }
     coal[i]--;
@@ -480,7 +481,10 @@ uint8_t coal_hit(int8_t cx, int8_t cy)
                 rock_collapse();               /* 天盤を支える柱が消えた = 落盤 */
             }
         }
-        shake_t = COAL_SHAKE_FRAMES;           /* 砕けた瞬間、画面を揺らす */
+        /* 砕けた瞬間、画面を揺らす。**代入ではなく `field_shake()` で入れる。**
+           直前の `rock_collapse()` が落盤の長い揺れを入れているので、代入だと
+           ここで 10フレームへ縮めてしまう (連鎖中の揺れも同じく縮んでいた)。 */
+        field_shake(COAL_SHAKE_FRAMES);
         snd_sfx(SFX_BREAK);
         dig_sweep((uint8_t)cx, (uint8_t)cy);   /* 砕けたので通れる升になる */
         /* **膜も開く。** 割れた升は本当に通路になり、炭層を全部割ると
@@ -588,6 +592,24 @@ void coal_crush_at(int8_t cx, int8_t cy)
     coal_take((uint8_t)cx, (uint8_t)cy);
 }
 
+/*
+ * その升をひとつ光らせる。**消すのは採掘の閃光と同じ機構に相乗りする**ので、
+ * 控えを持たなくてよい (`get_cs`/`get_rs`/`get_t`)。`COAL_GET_FRAMES` の
+ * 2/3 で黒ダイヤ色へ変わり、0 で升ごと描き直されて元へ戻る。
+ */
+void cell_pulse(uint8_t cx, uint8_t cy)
+{
+    if (get_n >= CHAIN_MAX) {
+        get_flash_clear();
+    }
+    get_cs[get_n] = cx;
+    get_rs[get_n] = cy;
+    get_n++;
+    get_t = COAL_GET_FRAMES;
+    vdp_fill((uint16_t)((uint16_t)cx << 4), (uint16_t)((uint16_t)cy << 4),
+             16, 16, COL_WHITE);
+}
+
 /* 光っている升をすべて元へ戻す。 */
 static void get_flash_clear(void)
 {
@@ -613,6 +635,9 @@ static void take_one(uint8_t cx, uint8_t cy)
     uint8_t k;
     coal[i] = 0;
     coal_left--;
+    if (coal_left == 1) {
+        last_coal_cue();            /* あと1つ。音と光で教える (`src/player.c`) */
+    }
     /* 連鎖を1つ進める。倍率は 200 -> 400 -> 800 -> ... で CHAIN_PTS_MAX 打ち止め。 */
     if (combo < 255) {
         combo++;
@@ -648,6 +673,13 @@ static void take_one(uint8_t cx, uint8_t cy)
         if (lv > 7) { lv = 7; }
         if (fr > FLASH_CHAIN_MAX) { fr = FLASH_CHAIN_MAX; }
         field_flash(fr, lv);
+    }
+    /* **5連鎖で坑夫の掛け声。turbo R だけ。** Z80 機では何も起きない
+       （連鎖の音階は両機で鳴るので、無くても連鎖そのものは読める）。
+       **`== 5` で1回だけ。** `>= 5` にすると6・7・8でも鳴り直して、
+       0.36秒の声が頭から切られて途切れ続ける。 */
+    if (combo == 5) {
+        pcm_koe();
     }
     /* 隣の升の「土の膜」の形も変わるので、周囲ごと描き直す。 */
     field_redraw_cell((int8_t)cx, (int8_t)cy);
@@ -716,7 +748,7 @@ void coal_take(uint8_t cx, uint8_t cy)
         take_one(qc[n], qr[n]);
     }
     if (tail >= 2) {
-        shake_t = (uint8_t)(COAL_SHAKE_FRAMES + tail);
+        field_shake((uint8_t)(COAL_SHAKE_FRAMES + tail));
     }
 }
 
