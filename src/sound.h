@@ -49,10 +49,16 @@ uint8_t snd_busy(void);          /* ファンファーレが鳴っている間�
    耳で区別できなかった**。モード2 (トーン+ノイズ = 金属音) で、岩でなければ
    どうにもならないことを伝える。 */
 #define SFX_HARD  20
+/* **F1 で止めた合図 (ピッ・ポッ)。** 間を1つ空けた高→低の2音。止めた瞬間に
+   絵が動かなくなるだけだと、キーを取ったのか機械が固まったのか分からない
+   (**作者の turbo R は本体のポーズで固まった**ので、なおさら紛らわしい)。
+   下がる2音は `SFX_CHAINEND` も使っているが、あちらは続けて鳴る2音で、
+   こちらは間が空くので耳で区別が付く。 */
+#define SFX_PAUSE 21
 /* **効果音の数。表の要素数と必ず一致させること。**
    入口の範囲判定をこれで書く。以前は `id > SFX_COAL` と特定の音の名前で
    書いてあり、あとから足した SFX_CAVEIN が**一度も鳴らないまま**になっていた。 */
-#define SFX_N     21
+#define SFX_N     22
 void snd_sfx(uint8_t id);
 /* 音程を n 半音ぶん上げて鳴らす。コンボで音が上がっていく演出に使う。 */
 void snd_sfx_up(uint8_t id, uint8_t n);
@@ -65,7 +71,7 @@ extern const uint8_t end_a[], end_b[], end_c[];
 extern const uint8_t fan_a[], fan_b[], fan_c[];
 extern const uint8_t miss_a[], miss_b[], miss_c[];
 extern const uint8_t hurry_a[], hurry_b[], hurry_c[];
-extern const uint8_t sfx_dig[], sfx_pick[], sfx_set[], sfx_boom[], sfx_miss[], sfx_mine[], sfx_nope[], sfx_break[], sfx_coal[], sfx_cavein[], sfx_click[], sfx_wood[], sfx_gush[], sfx_drip[], sfx_seal[], sfx_tally[], sfx_cart[], sfx_chainend[], sfx_ready[], sfx_last[], sfx_hard[];
+extern const uint8_t sfx_dig[], sfx_pick[], sfx_set[], sfx_boom[], sfx_miss[], sfx_mine[], sfx_nope[], sfx_break[], sfx_coal[], sfx_cavein[], sfx_click[], sfx_wood[], sfx_gush[], sfx_drip[], sfx_seal[], sfx_tally[], sfx_cart[], sfx_chainend[], sfx_ready[], sfx_last[], sfx_hard[], sfx_pause[];
 
 #endif
 
