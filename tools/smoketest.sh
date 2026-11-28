@@ -17,12 +17,12 @@ OUT=$(mktemp -t sakiyama-smoke)
 SETDIR=$(mktemp -d -t sakiyama-smoke-set)
 trap 'rm -f "$OUT"; rm -rf "$SETDIR"' EXIT
 cp "$HOME/.openMSX/share/settings.xml" "$SETDIR/s.xml" 2>/dev/null || true
-# set -e の下なので if で書く ([ ] && ... は偽のときスクリプトごと落ちる)。
-if [ -f "$SETDIR/s.xml" ]; then
-    OPENMSX="openmsx -setting $SETDIR/s.xml"
-else
-    OPENMSX="openmsx"
-fi
+# **写せなくても `-setting` は必ず付ける。** 以前はここで素の `openmsx` へ
+# 落ちていたが、それだと本体の settings.xml が書き替わる (写せない状況=本体の
+# 設定が無い状況なので、終了時にこの実行の値がそのまま本体へ保存される)。
+# 空のファイルを渡せば openMSX は既定値で起動し、保存先も写しのほうになる。
+[ -f "$SETDIR/s.xml" ] || : > "$SETDIR/s.xml"
+OPENMSX="openmsx -setting $SETDIR/s.xml"
 
 if [ ! -f "$ROM" ] || [ ! -f "$MAP" ] || [ ! -f "$TITLE" ]; then
     echo "smoketest: $ROM / $MAP がありません。先に make を実行してください。" >&2

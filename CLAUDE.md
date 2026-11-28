@@ -288,7 +288,10 @@ RAM がなぜ空いているかは openMSX で実測した。ページ3 (0xC000-
 **turbo R の実機 BIOS でも測れる**（2026-10-01 に作者がファームウェアを吸い出した）。
 
 ```
-openmsx -machine My_FS-A1ST_512K -carta build/sakiyama.rom -romtype ASCII8
+# 作者が遊ぶ/目で見る起動。**-setting を必ず付ける** (付けないと終了時に
+# 本体の settings.xml が書き替わる)。`make run` も同じ形にしてある。
+openmsx -setting ~/.openMSX/share/settings_play.xml \
+        -machine My_FS-A1ST_512K -carta build/sakiyama.rom -romtype ASCII8
 MACHINE=My_FS-A1ST_512K sh tools/smoketest.sh build/sakiyama.rom
 ```
 

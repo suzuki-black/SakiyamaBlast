@@ -282,8 +282,16 @@ $(ROM): $(IHX) $(TITLE_BIN) $(ART_TILE_BIN) $(ART_SPR_BIN) $(PCM_BIN) $(KOE_BIN)
 	    $(TAIKO_SEG):$(PCM_BIN) $(KOE_SEG):$(KOE_BIN) $(KANJI_SEG):$(KANJI_BIN) \
 	    $(END_OMOTE_SEG):$(END_OMOTE_BIN) $(END_URA_SEG):$(END_URA_BIN)
 
+# 作者が遊ぶための起動。**設定は作者の遊び用のファイルを渡す**
+# (`~/.openMSX/share/settings_play.xml`。走査線 0・にじみ 0・間引き 0 と
+# F6〜F8 の割り当てが入っている)。**`-setting` の無い起動をしない** ——
+# openMSX は終了時に設定を保存するので、付けずに起動すると本体の
+# settings.xml が書き替わる。計測はこれを使わず、写しを作って渡すこと
+# (`tools/fps.sh` / `tools/smoketest.sh`)。
+PLAY_SETTINGS := $(HOME)/.openMSX/share/settings_play.xml
+
 run: $(ROM)
-	openmsx -machine $(MACHINE) -carta $(ROM) -romtype ASCII8
+	openmsx -setting $(PLAY_SETTINGS) -machine $(MACHINE) -carta $(ROM) -romtype ASCII8
 
 # ブラウザ版の ROM を、いまの build の ROM で置き換える。**リリースを切るときに打つ。**
 web: $(ROM)
