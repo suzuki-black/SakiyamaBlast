@@ -201,7 +201,7 @@ ART_TILE_NAMES := powder,bath,bscore,bcool,blife,cave,dia,dyna,diacrk,pillar,spr
 # 開発用の既定機種。turbo R の実 BIOS ROM を持っていれば MACHINE=Panasonic_FS-A1GT
 MACHINE   ?= C-BIOS_MSX2+_JP
 
-.PHONY: hostsim grade diag emotion roundtrip editor all run check fps gamedata gamedata-import enemy-anim artdoc clean web release-check
+.PHONY: hostsim grade diag emotion roundtrip editor all run check check256 fps fps256 gamedata gamedata-import enemy-anim artdoc clean web release-check
 
 all: $(ROM)
 
@@ -374,6 +374,16 @@ editor: tools/hostsim/sim
 
 check: $(ROM)
 	sh tools/smoketest.sh $(ROM)
+
+# **RAM 256KB の turbo R で確かめる。** 作者の機械は 512KB へ増設してあるので、
+# それだけで確かめると「増設していない機械では動かない」ことに気づけない。
+# **コミットの前、とくに RAM の使い方を変えたときは必ず通すこと。**
+check256: $(ROM)
+	sh tools/check256.sh $(ROM)
+
+# 同じ 256KB の機械で fps を測る (R800 の DRAM モードで回っているかの確認)。
+fps256: $(ROM)
+	FPS=1 sh tools/check256.sh $(ROM)
 
 # ゲーム中の fps を両機種で測る。**最適化の指定を変えたら必ずこれを通すこと。**
 # 面1で掘らせ続けて、エミュレータ内の経過時間に対する frame_n を数える。

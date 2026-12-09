@@ -298,6 +298,38 @@ MACHINE=My_FS-A1ST_512K sh tools/smoketest.sh build/sakiyama.rom
 **出荷する形（turbo R / R800 DRAM）は 60fps 出る。** Z80 機との差は
 `docs/GAME_RULES.md` §13b の表にある。**速度の判断は turbo R と Z80 の両方で測ること。**
 
+### RAM 256KB の turbo R でも確かめる（2026-12-09）
+
+**作者の機械（`My_FS-A1ST_512K`）は 512KB へ増設してある。** それだけで確かめると、
+**増設していない FS-A1ST（素の 256KB）で動かないことに気づけない**。R800 の DRAM
+モードでは RAM の最後の 64KB に本体の ROM が写されるので、使える区画の数が
+256KB と 512KB で違う（グローバルの `CLAUDE.md` の絶対ルール）。
+
+```sh
+make check256   # 256KB の機械で面の組み立ての検査を通す
+make fps256     # 同じ機械で fps を測る (R800 で回っているかの確認)
+```
+
+`tools/check256.sh` が、一時の置き場へ 512K の定義を写して大きさだけ替え、
+`OPENMSX_USER_DATA` でそちらを見せる。**作者の `~/.openMSX/share/machines` には
+足さない**し、openMSX が作る `~/.openMSX/persistent/SKB_FS-A1ST_256K/` も
+終わりに消す（自分が作った1つだけ）。
+
+**実測（2026-12-09、F1 の一時停止まで入れた形）**: 256KB の機械で
+`Main RAM = 262144 バイト`を確かめたうえで、
+
+| 見たもの | 結果 |
+|---|---|
+| `make check256` | PASS（面の組み立ての検査は 512KB と同じ） |
+| 遊べるか | `temp` が 1 → 9 へ上がり、`frame_n` も進む |
+| `make fps256` | **59.90 fps**（512KB と同じ。R800 DRAM で回っている） |
+| F1 の一時停止 | 止まる・戻る・`PAUSE` の白が 16 → 516 → 16 まで 512KB と同じ |
+
+**このゲームは RAM の区画を自分で割り当てていない**（BIOS がページ3 に見せる RAM を
+そのまま使い、ROM は ASCII8 の窓で切り替える）ので、256KB でも違いが出ない。
+**ただし「出ないはず」で済ませない** —— 上の表は実測で、RAM の使い方を変えたときは
+測り直すこと。
+
 **画面を絵にして見るときは `tools/vram2png.py` を使う。**
 `debug read {VDP palette} 0..31` を VRAM と一緒に落として `PAL <64桁>` の行で渡すと、
 **生きているパレットで塗る**（土の色は幕ごとに変えているので、`tools/palette.py` の
