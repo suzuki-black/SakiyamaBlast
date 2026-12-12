@@ -20,6 +20,12 @@ void snd_stop(void)                      { }
 void snd_tick(void)                      { }
 void snd_play_bgm(void)                  { }
 void snd_play_fanfare(void)              { }
+/* **turbo R の PCM もここで受ける。** `field.c` が5連鎖で坑夫の掛け声を鳴らす
+   (`take_one()`)。本物は `src/pcm.c` に居るが、あれは割り込みと窓の切り替えの
+   話なので、ホスト側では数えもせず捨てる。**音を1本足したら、ここも足すこと**
+   —— 足し忘れると `make hostsim` がリンクで止まる (2026-11-22 に実際に止めた。
+   `make check` は ROM の検査なので、こちらは気づかずに通ってしまう)。 */
+void pcm_koe(void)                       { }
 
 /* --- VDP: 描かない --- */
 void vdp_wreg(uint16_t rv)               { (void)rv; }
