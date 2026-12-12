@@ -23,7 +23,8 @@ proc audit_frame {} {
         set ::AU_combo 0
         set ::AU_temp_max 0
     }
-    if {$::combo > $::AU_combo} { set ::AU_combo $::combo }
+    # `chain_watch`(scenes.tcl) の値を使う。最後の1升ぶんの補正が入っている
+    if {$::best_combo > $::AU_combo} { set ::AU_combo $::best_combo }
     if {$::temp > $::AU_temp_max} { set ::AU_temp_max $::temp }
     # **遊んでいる最中だけ数える。** MSX が起動する前は RAM がゴミなので、
     # `dead` もでたらめな値を持っている (それを死として1回数えていた)。

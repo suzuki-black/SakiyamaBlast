@@ -40,7 +40,9 @@ proc script_main {} {
         if {$stop && $::state == $::ST_CLEAR && $::stage >= $stop} {
             trs_autoplay 0
             trs_log "調べもの: 面 $stop をクリアしたので終える"
-            trs_hold_for 3
+            trs_hold_for 4
+            trs_fade_out 4          ;# 1面だけの試し撮りも、終わりを締めておく
+            trs_hold_for 2
             return
         }
         yield

@@ -77,6 +77,41 @@ proc on_read {} {
     set ::frame_n [rd16 [sym frame_n]]
     binary scan [rdblk [sym stock] 2] cu* s
     set ::stock [lindex $s 0] ; set ::bomb_state [lindex $s 1]
+    chain_watch
+}
+
+# ---- 連鎖の長さを見張る ----
+#
+# **最後の1升ぶんは数字で見えない。** `main.c` はクリアと同じフレームに
+# `combo = 0` を書くので (「戻るときに連鎖の熱が乗らないように」)、
+# **残り1升から0になった連鎖の深さは読めない。** そこで1フレーム前の深さと
+# 窓の残りを控えておき、窓が開いているうちに採れたぶんを足す。
+# 面1はこれで「連鎖5」ではなく**6**（盤面の黒ダイヤ全部）だと分かった。
+#
+# **`on_read` に置くのは、ここが毎フレーム・どのモードでも走るから。**
+# `on_frame`(play.tcl) は search の自動運転中しか呼ばれないので、
+# 録画と監査では数えられない。
+set ::best_combo 0 ; set ::combo_stage -1
+set ::prev_combo 0 ; set ::prev_ct 0 ; set ::last_left 0
+
+proc chain_watch {} {
+    if {$::coal_left == 0 && $::last_left > 0 && $::prev_ct > 0} {
+        set n [expr {$::prev_combo + $::last_left}]
+        if {$n > $::best_combo} {
+            set ::best_combo $n
+            trs_log "連鎖 $n 面$::stage (最後の$::last_left升。直前は深さ$::prev_combo 窓$::prev_ct)"
+        }
+    }
+    if {$::stage != $::combo_stage} {
+        set ::combo_stage $::stage ; set ::best_combo 0
+        set ::prev_combo 0 ; set ::prev_ct 0
+    }
+    if {$::combo > $::best_combo} {
+        set ::best_combo $::combo
+        trs_log "連鎖 $::combo 面$::stage 残り黒ダイヤ$::coal_left"
+    }
+    if {$::coal_left > 0} { set ::prev_combo $::combo ; set ::prev_ct $::combo_t }
+    set ::last_left $::coal_left
 }
 
 # ---- 盤面と役者 (判断するときだけ) ----

@@ -231,19 +231,40 @@ proc build_costs {} {
         set c [expr {$j % 16}] ; set r [expr {$j / 16}]
         # ガスと硬磐は通らない (移植で変えたところ。ファイル冒頭の説明)
         if {[info exists ::GAS($j)] || [chard $j]} { lappend cost $::WALL ; continue }
-        # **仕込んだ鉱脈の黒ダイヤへは入らない。** 入ると自機が採ってしまい、
-        # 落ちる岩が貫いて採るぶん = 連鎖が短くなる (下の「仕込んだ鉱脈」の節)。
-        # 隙間の土は掘るので、通れないのは黒ダイヤの升だけ。
-        if {[protected $j] && [lindex $::coal $j]} { lappend cost $::WALL ; continue }
+        # **黒ダイヤと割れ升は、収穫のとき以外は通らない。** 通る = 入って採る
+        # ことなので、塊でまとめて採るぶん = 連鎖が短くなる
+        # (下の「最大連鎖の段取り」)。**壁にはしない** —— 塞ぐと行き場が
+        # 無くなる面があるので、重い値段で避けるだけにする。
         set v [lindex $::coal $j]
-        if {$v != 0 && $v != 255} {
-            # **黒ダイヤには下の罰則を足さない** (sim.c: 足すと成績が落ちた)
-            lappend cost [expr {$v * $::PICK_FRAMES + 24}] ; continue
+        if {$v == 255} {
+            if {$::phase eq "harvest" && !$::rmoving} { lappend cost 16 ; continue }
+            lappend cost $::CRACK_PEN ; continue
+        }
+        if {$v != 0} {
+            # 落盤の引き金に残す升 (支柱の無い岩の真下) はいちばん重い
+            if {[info exists ::KEEP($j)]} { lappend cost $::KEEP_PEN ; continue }
+            lappend cost $::CRACK_PEN ; continue
         }
         set w [expr {[cdug $j] ? 16 : 24}]
         if {[cwater $j]} { incr w 96 }
         if {$::cart_on && $r == $::cart_r} { incr w [expr {[cart_at $c $r] ? 400 : 64}] }
-        if {[rock_at $c $r] >= 0} { incr w 48 }
+        # **止まっている岩は押しのけない。** 横から歩いて入ると押してしまうので、
+        # 段取りに乗っている岩でも平気で動かしてしまう。面1で、炭層に載っていた岩を
+        # 通りがかりに押して縦坑へ落とした (2026-12-12)。並べ直すときは
+        # `push_next` が向きを直に決めるので、ここを重くしても困らない。
+        set rk [rock_at $c $r]
+        if {$rk >= 0} {
+            # **揺れている岩 (ROCK_JIG) もここに入れる。** 落ち始めるまで45フレーム
+            # あり、その間はまだ押せる。面14 は支柱を折った直後のこの45フレームに
+            # 岩を横へ押し出してしまい、土の上に載せて落ちなくしていた
+            # ——列14 の硬磐を採れる岩が盤面から消えた (2026-12-13)。
+            set rst [lindex [lindex $::rock $rk] 0]
+            if {$rst == 1 || $rst == 2} {
+                incr w $::KEEP_PEN
+            } else {
+                incr w 48
+            }
+        }
         if {$r > 0 && [rock_at $c [expr {$r - 1}]] >= 0} { incr w 96 }
         if {[rock_drops_onto $c $r]} { incr w 96 }
         set t [lindex $::threat $j]
@@ -282,7 +303,11 @@ proc haz_cost {c r} {
 
 proc on_fail {t retry} {
     set c [expr {$::px >> 4}] ; set r [expr {$::py >> 4}]
-    set w [expr {24 + 24 * ($retry > 8 ? 8 : $retry)}]
+    # **やり直すほど強く効かせる。** 上限を 216 (=8回ぶん) にしていたら、
+    # 面14 で「左端の袋小路から黒ダイヤを割る」という立ち位置を400回選び直し、
+    # そのたびに透明化した敵2体に挟まれて死んだ (2026-12-13)。土の値段が24なので
+    # 216 では9升ぶんの遠回りしか買えず、**反対側へ回るほうが高いままだった。**
+    set w [expr {24 + 24 * ($retry > 60 ? 60 : $retry)}]
     lappend ::haz [list $c $r $w $::stage]
     if {[llength $::haz] > 80} { set ::haz [lrange $::haz end-79 end] }
     # **何に殺されたかを書く。** 死因の番号だけでは、敵なのか岩なのか分からない。
@@ -458,7 +483,11 @@ proc crush_try {pc pr} {
             set bestd [bot_d $j] ; set walk $j
         }
     }
-    if {$best >= 0} { return [list $bestk 1] }
+    if {$best >= 0} {
+        lassign [lindex $::rock $best] bst bc br
+        task_log "潰し用に支柱を折る(岩$best)" [expr {$br * 16 + $bc}]
+        return [list $bestk 1]
+    }
     if {$walk < 0} { return {} }
     set step [bot_first_step $walk [expr {$pr * 16 + $pc}]]
     if {$step < 0} { return {} }
@@ -468,119 +497,383 @@ proc crush_try {pc pr} {
 }
 
 # ------------------------------------------------------------------ *
-# 仕込んだ鉱脈 — 連鎖の引き金と、硬磐 (2026-12-12)
+# 最大連鎖の段取り (2026-12-12。作者の指摘で組み直した)
 #
-# **これが移植元に無い部分。** `tools/hostsim/sim.c` の賢いボットは硬磐を
-# 「通れない壁」として扱って第五坑を諦めている (sim.c の `bot_cost` の説明)。
-# 硬磐はつるはしが通らず、**落ちてくる岩だけが採る**ので、
-# 「隙間を全部掘り抜いてから支柱を折る」という段取りが要る
-# (docs/GAME_RULES.md §硬磐の黒ダイヤ)。
+# **連鎖は「3秒のうちに次を採る」で繋がる。** `take_one()`(src/field.c) は採るたびに
+# `combo_t` を `CHAIN_WINDOW`(180フレーム) へ戻すので、**落ちてきた岩が貫いたぶんと
+# 自分の手で採ったぶんは地続きで1本の連鎖になる。** ゲーム側のコメントが
+# 「岩が4升貫いた直後に自分でも採りに走る、が狙いの遊び」と書いている。
 #
-# 要するに**落ちる岩がどこで止まるか**の話で、`supported()`(src/rock.c) は
-# 真下の升を次の順で見る:
+# **`coal_take()` は繋がった割れ升をまとめて採る**(幅優先、`CHAIN_MAX`=16まで)。
+# **割っておいた升の塊へ一歩入るだけで、その塊ぜんぶが連鎖として走る。**
 #
-#   支柱 → 盤の底 → **硬磐なら支えない** → **掘り済みでなければ支え** →
-#   自機 → 鉱車 → 岩
+# **そして落盤 (§6.5)。** 炭柱が消えると `rock_collapse()`(src/rock.c) が
+# **真下が未割りの黒ダイヤである岩すべて**の支えを一斉に外す。各岩は真下を
+# `coal_crack_by_rock()` で割って (**採らない**) 落ち始め、下が掘り済みである限り
+# 貫いて `coal_smash()` で採っていく。**場所が離れた列が同時に走るので、
+# 炭柱ひとつが「盤面のあちこちで縦の連鎖が同時に起きる」合図になる。**
 #
-# **見ているのは「掘り済みか」で、黒ダイヤかどうかではない。** そして
-# 黒ダイヤを割ると `dig_sweep()` が走って掘り済みになる (`coal_hit`)。だから
+# だから段取りはこうなる。
 #
-#   - 未割りの黒ダイヤ・未掘の土 … 掘り済みでない = **岩はそこで止まる**
-#   - 割った黒ダイヤ … 掘り済み = 岩は入って `coal_smash()` で**採る**
-#   - 硬磐 … 支えないので、岩は入って採る (耐久を見ずに採る)
+#   1. **割れるものは全部割る。1つも採らない。**
+#      - 普通の黒ダイヤ … 耐久0まで (割れただけ。入らなければ採らない)
+#      - **炭柱は耐久1で止める。** 0にすると落盤が起きてしまう。炭柱は
+#        **どの面にも2本ある**ので、片方を引き金に使い、もう片方は落盤のあとに
+#        1発で割って拾う (だから1まで削いでおく)
+#      - **支柱の無い岩の真下は割らない** (`::KEEP`) … 割ると支えが消えてその場で
+#        落ち、連鎖になる前に1升だけ採ってしまう。**落盤のときに割られるのが正しい**
+#      - 硬磐は割れない。**落ちてくる岩だけが採れる**
+#   2. **引き金**: 耐久1の炭柱をもう1発 → 落盤。支柱も折る
+#      (支柱の岩は落盤では落ちない。`supported()` が支柱を最初に見る)
+#   3. **収穫**: 割れ升へ歩いて入る。塊ごと採れて、採るたびに窓が3秒へ戻る
 #
-# つまり**列の升を上から下まで「掘り済み」にしてから引き金を引く**のが段取りで、
-# 黒ダイヤの升はそれが「割る」、土の隙間は「掘る」になる。
+# **岩が動いている間は収穫しない。** 貫く先の升を先に拾うと、岩の取り分
+# = 連鎖の長さを自分で削ることになる。
 #
-# **割った升へは入らない。** 入ると自機が採ってしまい (`coal_take`)、
-# そのぶん岩が採る数 = 連鎖が短くなる。だから横の列から割る。
-# 作者の注文は「最大限連鎖するように」なので、ここが本題。
+# **つるはしは狙った升にだけ振る** (`::pick_j`)。移植元は向いている先が黒ダイヤなら
+# 振っていたが、それだと通りがかりに割って**入って採ってしまう**。
 #
-# **一番上を最後にする。** 引き金の岩は鉱脈の真上に載っていて、支柱が無ければ
-# 一番上の黒ダイヤが支えになっている。そこを先に割ると、列が通っていないのに
-# 岩が落ちて下の黒ダイヤを砕いた着地で割れて消える (GAME_RULES: 「順番を
-# 間違えると岩を失う」)。だから下から整える。
+# **振り方は単発 (1フレームだけ押す)。** 溜め打ちは威力3で 60+18 フレーム
+# = 1ダメージ26フレームで、単発の18フレームより遅い。そして**溜めすぎると
+# 炭柱を割ってしまう** (耐久1で止められない)。発熱は威力に比例するので同じ。
 # ------------------------------------------------------------------ *
 
-# 鉱脈の列 {列 一番上の行 一番下の行} の並び。ゲームが `gapv_*` で教えてくれる。
-proc veins {} {
-    set out {}
-    foreach g $::gapv {
-        lassign $g c r0 bi
-        if {$c < 0 || $c > 15 || $r0 < 0 || $r0 > 10} continue
-        if {$bi < 0 || $bi >= 176} continue
-        if {$bi % 16 != $c} continue          ;# 列が合わない = 当てにしない
-        set rb [expr {$bi / 16}]
-        if {$rb < $r0} continue
-        lappend out [list $c $r0 $rb]
+set ::CRACK_PEN 4000      ;# 割れ升・黒ダイヤを通る値段 (収穫のとき以外)
+set ::KEEP_PEN 20000      ;# 落盤の引き金に残す升。ほぼ入らないが塞ぎはしない
+
+proc cpillar  {j} { expr {([lindex $::cflag $j] & 0x10) != 0} }
+proc ccracked {j} { expr {[lindex $::coal $j] == 255} }
+
+# まだ落盤を起こせるか (炭柱が盤面に残っているか)
+proc pillars_left {} {
+    set n 0
+    for {set j 0} {$j < 176} {incr j} {
+        if {[lindex $::coal $j] && [cpillar $j]} { incr n }
     }
-    return $out
+    return $n
 }
 
-# 手掘りしない升 (`::PROT`) と、折ってはいけない支柱 (`::TRIG`)。
-# 鉱脈の列の黒ダイヤは岩に採らせるので、自機は入らない。
-proc vein_protect {} {
-    global PROT TRIG
-    unset -nocomplain PROT TRIG
-    foreach v [veins] {
-        lassign $v c r0 rb
-        for {set r $r0} {$r <= $rb} {incr r} { set PROT([expr {$r * 16 + $c}]) 1 }
-        # **列が通る前に引き金を引かない。** 敵を潰すための支柱折り
-        # (`crush_try`) が、段取りの途中で引き金を折ってしまうのを止める。
-        if {![vein_ready $v]} {
-            set rk [vein_rock $v]
-            if {$rk >= 0} { set TRIG($rk) 1 }
+# 岩が動いている間は収穫しない
+proc rocks_moving {} {
+    foreach rk $::rock {
+        if {[lindex $rk 0] >= 2} { return 1 }
+    }
+    return 0
+}
+
+# 升(c,r) に岩が載っているとして、そこから放したら何升の黒ダイヤを採るか。
+#   cavein=1 … 落盤で放す (真下の未割りの黒ダイヤは `coal_crack_by_rock` が割る)
+# 岩が升(c,r)から落ちたら何升の黒ダイヤを採るか。
+#
+# **落ちている岩は未割りの黒ダイヤを3種類とも貫いて採り続ける** (`rock.c:443`。
+# 落下の続きを決める条件は `cell_dug() || cell_coal()` で、`cell_coal()` は
+# **割れていない**黒ダイヤを返す)。黒ダイヤを支えとして数えるのは
+# `supported()` = **静止している岩だけ**。止まるのは未掘の土・別の岩・鉱車・最下段。
+#
+# **ここを「未割りの黒ダイヤで止まる」と読み違えていた** (2026-12-13、作者の指摘)。
+# そのせいで、岩が勝手に採ってくれる升を全部つるはしで割る段取りを組んでいて、
+# 手数と時間と体温をそこへ捨てていた。
+proc col_take {c r {cavein 0}} {
+    set n 0
+    for {set rr [expr {$r + 1}]} {$rr < 11} {incr rr} {
+        set j [expr {$rr * 16 + $c}]
+        if {[rock_at $c $rr] >= 0 || [cart_at $c $rr]} break
+        if {[cchute $j]} break                          ;# 樋は横へ逃がす。数えない
+        if {[lindex $::coal $j] != 0} { incr n ; continue }  ;# 貫いて採る
+        if {![cdug $j]} break                           ;# 未掘の土で止まる
+    }
+    return $n
+}
+
+proc fall_take {i {cavein 0}} {
+    lassign [lindex $::rock $i] st c r prop
+    return [col_take $c $r $cavein]
+}
+
+# 升(c,r) の下の列に、まだ採られていない黒ダイヤが何升あるか (割れ升・硬磐も数える)。
+# **下ごしらえが済んでいなくても数えられる**ので、支柱を守る判断はこちらで行う。
+# 岩を落とす前に、まだやることがあるか。
+#   {} … 無い / {crack 升} … 真下の黒ダイヤを割る / {dig 升} … 隙間の土を掘る
+#
+# **割るのは真下の1升だけで、しかも支柱付きの岩のときだけ。** 静止した岩を
+# 支えているのは真下の黒ダイヤなので、支柱を折っても真下が黒ダイヤなら落ちない。
+# 支柱の無い岩は落盤が真下を割ってくれるので、こちらから触らない
+# (触ると連鎖の外で落ちてしまう)。
+#
+# **隙間 (未掘の土) は掘る。** 鉱脈は黒ダイヤと土が交互に並べてあり
+# (`stagegen.c` の `place_gap_veins`)、掘らないと岩はそこで止まって一段しか採れない。
+proc fall_todo {i} {
+    lassign [lindex $::rock $i] st c r prop
+    for {set rr [expr {$r + 1}]} {$rr < 11} {incr rr} {
+        set j [expr {$rr * 16 + $c}]
+        if {[rock_at $c $rr] >= 0 || [cart_at $c $rr] || [cchute $j]} break
+        if {[lindex $::coal $j] != 0} {
+            if {$rr == $r + 1 && $prop && [ccoal $j] && ![chard $j]} {
+                # 落盤が起こせるなら、真下は落盤が割る。自分では触らない
+                if {[pillars_left] > 0} { return "" }
+                return [list crack $j]
+            }
+            continue
         }
+        if {[cdug $j]} continue
+        if {[col_value $c $rr] > 0} { return [list dig $j] }   ;# 掘れば下が繋がる
+        break
     }
+    return ""
 }
-proc protected {j} { expr {[info exists ::PROT($j)]} }
 
-# 鉱脈 v の列が通ったか (引き金を引いてよいか)
-proc vein_ready {v} {
-    lassign $v c r0 rb
-    for {set r $rb} {$r >= $r0} {incr r -1} {
+proc fall_ready {i} { expr {[fall_todo $i] eq ""} }
+
+# その岩は落とすつもりか (支柱を折る / 落盤に乗る)
+proc will_fall {i} {
+    lassign [lindex $::rock $i] st c r prop
+    if {$st != 1} { return 0 }
+    if {$prop} { return [expr {[col_value $c $r] > 0}] }
+    if {[pillars_left] == 0} { return 0 }
+    return [cavein_ready $c $r]
+}
+
+# 落とすつもりの岩の、下ごしらえの残り
+proc fall_todo_next {kind} {
+    set best -1 ; set bestd $::BOT_INF
+    for {set i 0} {$i < $::ROCK_MAX} {incr i} {
+        if {![will_fall $i]} continue
+        set t [fall_todo $i]
+        if {[lindex $t 0] ne $kind} continue
+        set j [lindex $t 1]
+        if {[bot_d $j] < $bestd} { set bestd [bot_d $j] ; set best $j }
+    }
+    return $best
+}
+
+proc fall_todo_left {kind} {
+    for {set i 0} {$i < $::ROCK_MAX} {incr i} {
+        if {![will_fall $i]} continue
+        if {[lindex [fall_todo $i] 0] eq $kind} { return 1 }
+    }
+    return 0
+}
+
+# **落盤より先に折っておく支柱**。条件は
+#   ・その列に黒ダイヤが残っている
+#   ・炭柱がまだ盤面にある（＝落盤を起こせる）
+#   ・真下が未割りの普通の黒ダイヤ（折っても落ちない。落盤が割ってくれる）
+# 硬磐の上・掘り済みの上の岩は折った瞬間に落ちるので、ここでは折らない
+# （連鎖の窓の中で折る＝引き金のまま）。
+proc prop_prep {i} {
+    lassign [lindex $::rock $i] st c r prop
+    if {$st != 1 || !$prop} { return 0 }
+    if {[col_value $c $r] <= 0} { return 0 }
+    if {[pillars_left] == 0} { return 0 }
+    if {$r + 1 >= 11} { return 0 }
+    set j [expr {($r + 1) * 16 + $c}]
+    if {![ccoal $j] || [chard $j]} { return 0 }
+    return 1
+}
+
+proc prop_prep_next {} {
+    set best -1 ; set bestd $::BOT_INF
+    for {set i 0} {$i < $::ROCK_MAX} {incr i} {
+        if {![prop_prep $i]} continue
+        lassign [lindex $::rock $i] st c r
         set j [expr {$r * 16 + $c}]
-        if {[chard $j]} continue              ;# 硬磐は割れない。支えないので通る
-        if {![cdug $j]} { return 0 }
+        if {![stand_any $j]} continue
+        if {[bot_d $j] < $bestd} { set bestd [bot_d $j] ; set best $j }
+    }
+    if {$best < 0} { return {} }
+    return [list $best]
+}
+
+proc prop_prep_left {} {
+    for {set i 0} {$i < $::ROCK_MAX} {incr i} {
+        if {[prop_prep $i]} { return 1 }
+    }
+    return 0
+}
+
+proc dig_next {} { fall_todo_next dig }
+proc dig_left {} { fall_todo_left dig }
+
+proc col_value {c r} {
+    set n 0
+    for {set rr [expr {$r + 1}]} {$rr < 11} {incr rr} {
+        if {[rock_at $c $rr] >= 0} break
+        set j [expr {$rr * 16 + $c}]
+        if {[cchute $j]} break
+        if {[lindex $::coal $j] != 0} { incr n }
+    }
+    return $n
+}
+
+# ------------------------------------------------------------------ *
+# 岩を並べる (2026-12-12。作者の指摘)
+#
+# **落盤に乗れるのは「真下が未割りの黒ダイヤ」の岩だけ。** 土の上に載っている岩は
+# 炭柱を壊しても動かない。盤面は**面2から、岩の一部を炭層の真上から横へずらして
+# 置いてある** (`docs/GAME_RULES.md`「ずらして置く岩」)。**押して真上へ揃えないと、
+# その岩は連鎖に加われない。**
+#
+# 面1でも、炭柱(8,4)の斜め右上に岩(9,3)が居る。そのままだと炭柱は落盤に
+# 乗らず、**落盤が済んだあとに自分で割って拾う**ことになり、3秒の窓に
+# 間に合うかどうかの運まかせになる。真上へ押しておけば、**落盤そのものが
+# その炭柱を採る**ので確実に1本の連鎖になる。
+#
+# 押しの規則 (`rock_can_push` / `rock_push`):
+#   - 支柱の付いた岩は押せない。落ちている岩も押せない
+#   - **土の中へも押し込める。** 黒ダイヤ・炭柱・別の岩・場外へは押せない
+#   - 自機が1ドット進むごとに岩も1ドット動く = 横から歩いて入るだけ
+#   - **支えは岩の中心で見る。** 途中の列に支えが無いと、通り過ぎる前に落ちる
+# ------------------------------------------------------------------ *
+
+# 升(c,r) に岩が載っていられるか (真下が支えになるか)
+proc col_support {c r} {
+    if {$r + 1 >= 11} { return 1 }                     ;# 盤の底
+    set j [expr {($r + 1) * 16 + $c}]
+    if {[cprop $j]} { return 1 }
+    if {[chard $j]} { return 0 }                       ;# 硬磐は支えない
+    if {[rock_at $c [expr {$r + 1}]] >= 0} { return 1 }
+    return [expr {![cdug $j]}]                         ;# 掘り済みでなければ支え
+}
+
+# 岩を (c,r) から dx 方向へ n 升ずらせるか
+proc push_ok {c r dx n} {
+    for {set k 1} {$k <= $n} {incr k} {
+        set cc [expr {$c + $dx * $k}]
+        if {$cc < 0 || $cc > 15} { return 0 }
+        set j [expr {$r * 16 + $cc}]
+        if {[lindex $::coal $j] != 0} { return 0 }     ;# 黒ダイヤ・炭柱・割れ升・硬磐
+        if {[rock_at $cc $r] >= 0 || [cart_at $cc $r]} { return 0 }
+        if {$::bath_on && $cc == $::bath_c && $r == $::bath_r} { return 0 }
+        # **最後の升以外は支えが要る。** 途中で縁を越えると、そこで落ちてしまう
+        if {$k < $n && ![col_support $cc $r]} { return 0 }
     }
     return 1
 }
 
-# 引き金の岩 (鉱脈の真上)。無ければ -1
-proc vein_rock {v} {
-    lassign $v c r0 rb
-    return [rock_at $c [expr {$r0 - 1}]]
+# 岩 i をどこへ寄せると落盤に乗るか {向き 升数 採れる数}。動かさないなら {}
+proc push_best {i} {
+    lassign [lindex $::rock $i] st c r prop
+    if {$st != 1 || $prop} { return {} }
+    if {$r + 1 >= 11} { return {} }                    ;# 底の岩は落ちようがない
+    # **落盤に乗る条件は「真下が未割りの黒ダイヤ」。** もう乗っている岩は動かさない
+    if {[cavein_ready $c $r]} { return {} }
+    set bn 0 ; set bdx 0 ; set bk 0
+    foreach dx {-1 1} {
+        for {set n 1} {$n <= 4} {incr n} {
+            if {![push_ok $c $r $dx $n]} break
+            set cc [expr {$c + $dx * $n}]
+            # **割れ升の上へ載せない。** 支えが無いので押した瞬間に落ちてしまい、
+            # 落盤と別口で1升採って終わる (連鎖に加われない)
+            if {![cavein_ready $cc $r]} continue
+            # **上に岩が居る列へは寄せない。その岩が貫く道を塞ぐ。**
+            # 面2で、鉱脈の隙間(11,3)へ岩を押し込み、真上の支柱付きの岩が
+            # 鉱脈を貫けなくした。1升の得のために2升を失っている (2026-12-13)
+            # **上に岩が居る列へ寄せるのは、そこが未掘の土のときだけ。**
+            # 掘ってある升へ寄せると、上の岩はそこへ着地して止まり、その下を
+            # 貫けなくなる。未掘の土 (鉱脈の隙間) なら上の岩はどのみちそこで
+            # 止まるので、寄せた岩が下を引き受けて**一度に壊せる**
+            # (作者の規則。2026-12-13)
+            if {[rock_above $cc $r] && [cdug [expr {$r * 16 + $cc}]]} continue
+            set v [col_take $cc $r 1]
+            if {$v > $bn} { set bn $v ; set bdx $dx ; set bk $n }
+        }
+    }
+    if {$bn <= 0} { return {} }
+    return [list $bdx $bk $bn]
 }
 
-# 段取りの次の一手。{種類 升} / 用が無ければ {}
-#   crack … その升を割る (横から。入らない)
-#   dig   … その升を掘る (入る)
-#   prop  … 支柱を折る = 引き金
-proc vein_task {} {
-    foreach v [veins] {
-        lassign $v c r0 rb
-        set rk [vein_rock $v]
-        if {$rk < 0} continue                 ;# 引き金の岩が無い = 段取りできない
-        # **下から整える。** 一番上を割るのが最後 (そこが岩の支えのことがある)
-        for {set r $rb} {$r >= $r0} {incr r -1} {
-            set j [expr {$r * 16 + $c}]
-            if {[chard $j]} continue
-            if {[cdug $j]} continue
-            if {[lindex $::coal $j]} { return [list crack $j] }
-            return [list dig $j]
-        }
-        if {[lindex [lindex $::rock $rk] 3]} {
-            return [list prop [expr {($r0 - 1) * 16 + $c}]]
-        }
+# その列の、その行より上に岩が居るか
+proc rock_above {c r} {
+    for {set rr [expr {$r - 1}]} {$rr >= 0} {incr rr -1} {
+        if {[rock_at $c $rr] >= 0} { return 1 }
+    }
+    return 0
+}
+
+# 升(c,r) に岩が載っていたら落盤で落ちるか (真下が未割りの黒ダイヤか)
+proc cavein_ready {c r} {
+    if {$r + 1 >= 11} { return 0 }
+    set j [expr {($r + 1) * 16 + $c}]
+    return [expr {[ccoal $j] && ![chard $j]}]
+}
+
+# 並べ直す岩 {岩 向き 升数 採れる数}。無ければ {}
+proc push_next {} {
+    for {set i 0} {$i < $::ROCK_MAX} {incr i} {
+        set p [push_best $i]
+        if {[llength $p]} { return [linsert $p 0 $i] }
     }
     return {}
 }
 
-# その升を割る/折るために立つ升。**割った黒ダイヤの上には立たない** (採ってしまう)。
-# 届くもののうち一番安い升。無ければ -1
-#   nobelow=1 … 真下には立たない (支柱を折るとき。自機が真下に居ると岩は
-#               落ちないし、動いた瞬間に自分の上へ落ちてくる)
-proc vein_stand {j {nobelow 0}} {
+# 守る升 `::KEEP` と、折ってはいけない支柱 `::TRIG`
+#
+# **真上に岩が載っている炭柱には触らない。** 落盤が `coal_crack_by_rock` で割って、
+# その岩が入って採る —— つまり**落盤そのものに含まれる**ので、自分で削る手間も、
+# 窓が切れる心配も要らない。削ってしまうと岩がその場で落ちて1升だけ採って終わる。
+# ただし**引き金にする1本だけは残す** (全部が岩の下だと落盤を起こせない)。
+proc plan_marks {} {
+    global KEEP TRIG
+    unset -nocomplain KEEP TRIG
+    set pl [pillars_left]
+    # 真上に (支柱の無い) 岩が載っている升
+    array set under {}
+    for {set i 0} {$i < $::ROCK_MAX} {incr i} {
+        lassign [lindex $::rock $i] st c r prop
+        if {$st != 1 || $prop} continue
+        if {$r + 1 < 11} { set under([expr {($r + 1) * 16 + $c}]) 1 }
+    }
+    # 引き金に使う炭柱を1本決める。真上に岩が無いものを優先する
+    set trig -1 ; set free -1
+    for {set j 0} {$j < 176} {incr j} {
+        if {![cpillar $j] || ![lindex $::coal $j]} continue
+        if {$trig < 0} { set trig $j }
+        if {$free < 0 && ![info exists under($j)]} { set free $j }
+    }
+    if {$free >= 0} { set trig $free }
+    set ::trig_pillar $trig
+    for {set i 0} {$i < $::ROCK_MAX} {incr i} {
+        lassign [lindex $::rock $i] st c r prop
+        if {$st != 1} continue                      ;# 止まっている岩だけ
+        if {$prop} {
+            # **引き金になる支柱は折らない** (敵を潰すために折られると連鎖が消える)。
+            # **「いま落としたら何升採れるか」で判じてはいけない。** 下ごしらえの前は
+            # 真下が未割りの黒ダイヤなので0と出て、守りが外れる。その隙に `crush_try` が
+            # 折ってしまうと、**硬磐を採れる岩が盤面から居なくなって二度と採れない**
+            # (面14。残り硬磐1個のまま時間切れを126回繰り返した。2026-12-13)。
+            # 見るのは**その列に黒ダイヤが残っているか**。
+            if {[col_value $c $r] > 0} { set TRIG($i) 1 }
+            continue
+        }
+        # **もう炭柱が無いなら落盤は起きない。** 真下も普通に割って採る
+        # (でないと最後の黒ダイヤが永久に残ってクリアできない)
+        if {$pl == 0} continue
+        if {$r + 1 >= 11} continue
+        set j [expr {($r + 1) * 16 + $c}]
+        if {![ccoal $j] || [chard $j]} continue
+        set TRIG($i) 1
+    }
+    # **岩が貫いて採る升は、自分では採らない。** 岩に任せたほうが速いし、
+    # 貫きは一瞬で終わるので連鎖の窓(3秒)から外れない。先に拾ってしまうと
+    # 岩の取り分が減って連鎖が浅くなる (2026-12-13)
+    for {set i 0} {$i < $::ROCK_MAX} {incr i} {
+        if {![will_fall $i]} continue
+        lassign [lindex $::rock $i] st c r prop
+        for {set rr [expr {$r + 1}]} {$rr < 11} {incr rr} {
+            set j [expr {$rr * 16 + $c}]
+            if {[rock_at $c $rr] >= 0 || [cart_at $c $rr] || [cchute $j]} break
+            if {[lindex $::coal $j] != 0} {
+                if {$j != $trig} { set KEEP($j) 1 }
+                continue
+            }
+            if {![cdug $j]} break
+        }
+    }
+}
+
+# その升を割る/折るために立つ升。**黒ダイヤ・割れ升には立たない** (入ると採る)。
+#   nobelow=1 … 真下には立たない (支柱を折るとき。真下に居ると岩は落ちない)
+proc stand_for {j {nobelow 0}} {
     set c [expr {$j % 16}] ; set r [expr {$j / 16}]
     set best -1 ; set bestd $::BOT_INF
     for {set k 0} {$k < 4} {incr k} {
@@ -588,31 +881,194 @@ proc vein_stand {j {nobelow 0}} {
         if {![inb $nc $nr]} continue
         set n [expr {$nr * 16 + $nc}]
         if {$nobelow && $nr == $r + 1} continue
-        if {[ccoal $n] || [rock_at $nc $nr] >= 0} continue      ;# 立てない
-        if {[protected $n] && [lindex $::coal $n]} continue      ;# 守る黒ダイヤ
+        if {[lindex $::coal $n] != 0} continue        ;# 黒ダイヤ・割れ升・硬磐
+        if {[rock_at $nc $nr] >= 0} continue
         if {![bot_reach $n]} continue
-        if {[bot_d $n] < $bestd} { set bestd [bot_d $n] ; set best $n }
+        # **袋小路で振らない。** つるはしは振り切るまで18フレーム動けないので、
+        # 逃げ道の無い升で振ると、寄ってきた敵をかわせない。面14 は左端の
+        # 行き止まりから割ろうとして、透明化した敵2体に挟まれ続けた (2026-12-13)。
+        set d [expr {[bot_d $n] + (4 - [openness $n]) * 96}]
+        if {$d < $bestd} { set bestd $d ; set best $n }
     }
     return $best
 }
 
-# ---- 1升ぶんの判断 (sim.c の bot_smart) ----
+# その升から踏み出せる向きの数 (逃げ道の本数)
+proc openness {j} {
+    set c [expr {$j % 16}] ; set r [expr {$j / 16}]
+    set cnt 0
+    for {set k 0} {$k < 4} {incr k} {
+        set nc [expr {$c + [lindex $::DC $k]}] ; set nr [expr {$r + [lindex $::DR $k]}]
+        if {![inb $nc $nr]} continue
+        set n [expr {$nr * 16 + $nc}]
+        if {[ccoal $n]} continue                 ;# 未割りの黒ダイヤ・硬磐は通れない
+        if {[rock_at $nc $nr] >= 0} continue
+        incr cnt
+    }
+    return $cnt
+}
+
+# その升の目標耐久 (炭柱は1で止める)
+proc crack_goal {j} { expr {[cpillar $j] ? 1 : 0} }
+
+# その升を割るために立てる隣升があるか。
+#
+# **これが無い升を「やることがある」と数えてはいけない。** 盤の隅の黒ダイヤは
+# 四方が黒ダイヤで囲まれていて立つ場所が無いことがある (面3の(15,10))。そこを
+# 段取りが掴んだまま進めなくなると、**その場に突っ立ったまま敵に捕まる**。
+# 2026-12-12 の通しは、これで面3 を400回やり直して力尽きた。
+# (距離は見ない。値段を組む前に呼ぶので `bot_d` はまだ無い)
+proc stand_any {j} {
+    set c [expr {$j % 16}] ; set r [expr {$j / 16}]
+    for {set k 0} {$k < 4} {incr k} {
+        set nc [expr {$c + [lindex $::DC $k]}] ; set nr [expr {$r + [lindex $::DR $k]}]
+        if {![inb $nc $nr]} continue
+        set n [expr {$nr * 16 + $nc}]
+        if {[lindex $::coal $n] != 0} continue
+        if {[rock_at $nc $nr] >= 0} continue
+        return 1
+    }
+    return 0
+}
+
+# まだ割るものが残っているか (値段を組む前に決めるので距離は使わない)
+proc prep_left {} {
+    for {set j 0} {$j < 176} {incr j} {
+        set v [lindex $::coal $j]
+        if {$v == 0 || $v == 255 || $v == 254} continue
+        if {[info exists ::KEEP($j)]} continue
+        if {$v > [crack_goal $j] && [stand_any $j]} { return 1 }
+    }
+    if {[prop_prep_left]} { return 1 }        ;# 落盤より先に折る支柱
+    if {[fall_todo_left crack]} { return 1 }   ;# 支柱付きの岩の真下
+    return [dig_left]      ;# 隙間の掘り残しも「下ごしらえ」のうち
+}
+
+# 引き金が残っているか
+proc trig_left {} {
+    for {set i 0} {$i < $::ROCK_MAX} {incr i} {
+        lassign [lindex $::rock $i] st c r prop
+        if {$st == 1 && $prop && [fall_take $i] > 0 && [fall_ready $i]
+            && [stand_any [expr {$r * 16 + $c}]]} {
+            return 1
+        }
+    }
+    for {set j 0} {$j < 176} {incr j} {
+        if {[cpillar $j] && [lindex $::coal $j] == 1 && [stand_any $j]} { return 1 }
+    }
+    return 0
+}
+
+proc phase_now {} {
+    # **並べるのが先。** 岩を動かしてから `::KEEP` が決まるし、寄せ先の列を
+    # 先に割ってしまうと、載せた岩がその場で落ちて1升だけ採って終わる
+    if {[llength [push_next]]} { return push }
+    if {[prep_left]} { return prep }
+    if {[trig_left]} { return trigger }
+    return harvest
+}
+
+# 下ごしらえの次の一手 {升 目標耐久}。無ければ {}
+proc prep_next {} {
+    set best {} ; set bestd $::BOT_INF
+    for {set j 0} {$j < 176} {incr j} {
+        set v [lindex $::coal $j]
+        if {$v == 0 || $v == 255 || $v == 254} continue
+        if {[info exists ::KEEP($j)]} continue
+        set g [crack_goal $j]
+        if {$v <= $g} continue
+        set s [stand_for $j]
+        if {$s < 0} continue
+        if {[bot_d $s] < $bestd} { set bestd [bot_d $s] ; set best [list $j $g] }
+    }
+    return $best
+}
+
+# 引き金の次の一手 {種類 升}。無ければ {}
+#   prop   … 支柱を折る
+#   pillar … 耐久1の炭柱をもう1発 → 落盤
+proc trigger_next {} {
+    set best {} ; set bestd $::BOT_INF
+    for {set i 0} {$i < $::ROCK_MAX} {incr i} {
+        lassign [lindex $::rock $i] st c r prop
+        if {$st != 1 || !$prop} continue
+        if {[fall_take $i] <= 0 || ![fall_ready $i]} continue
+        set j [expr {$r * 16 + $c}]
+        set s [stand_for $j 1]
+        if {$s < 0} continue
+        if {[bot_d $s] < $bestd} { set bestd [bot_d $s] ; set best [list prop $j] }
+    }
+    for {set j 0} {$j < 176} {incr j} {
+        if {![cpillar $j] || [lindex $::coal $j] != 1} continue
+        set s [stand_for $j]
+        if {$s < 0} continue
+        if {[bot_d $s] < $bestd} { set bestd [bot_d $s] ; set best [list pillar $j] }
+    }
+    return $best
+}
+
+# 収穫: いちばん近い割れ升。無ければ -1
+proc harvest_next {} {
+    set best -1 ; set bestd $::BOT_INF
+    for {set j 0} {$j < 176} {incr j} {
+        if {![ccracked $j]} continue
+        if {[bot_d $j] < $bestd} { set bestd [bot_d $j] ; set best $j }
+    }
+    return $best
+}
+
+# ---- 1升ぶんの判断 (sim.c の bot_smart + 上の段取り) ----
 set ::last_task ""     ;# 直前に書いた段取りの一手 (ログを重ねないため)
-set ::best_combo 0     ;# その面でいちばん長かった連鎖
-set ::combo_stage -1
 set ::held -1          ;# 押し続けている向き (-1 = 何も押さない)
-set ::want_pick 0      ;# つるはしを振りたい (黒ダイヤ以外の理由)
+set ::want_pick 0      ;# つるはしを振りたい (敵をよろけさせる。溜め打ち)
+set ::pick_j -1        ;# 割る/折る狙いの升 (単発で振る)
+set ::tapwait 0
+set ::phase prep
+set ::rmoving 0
 set ::bomb_k -1        ;# 投げる向き
 set ::bomb_t 0         ;# B を押しているフレーム数
 set ::bomb_cool 0
+
+# **面ごとに下見を1行書く。** 「どの升を岩に残したか」「どれを引き金にするか」が
+# 見えないと、連鎖が短かったときに段取りのどこが崩れたのか分からない。
+set ::plan_sig ""
+set ::idle_at ""
+proc plan_log {} {
+    set ks {}
+    foreach j [lsort -integer [array names ::KEEP]] {
+        lappend ks "([expr {$j % 16}],[expr {$j / 16}])"
+    }
+    set t $::trig_pillar
+    set ts [expr {$t < 0 ? "無し" : "([expr {$t % 16}],[expr {$t / 16}])"}]
+    set sig "$::stage|$ts|$ks"
+    if {$::plan_sig eq $sig} return
+    set ::plan_sig $sig
+    # 岩の居場所も一緒に出す (守る升が変わったのは岩が動いたからのことが多い)
+    set rs {}
+    for {set i 0} {$i < $::ROCK_MAX} {incr i} {
+        lassign [lindex $::rock $i] st c r prop
+        if {$st == 0} continue
+        lappend rs "$i:($c,$r)[expr {$prop ? "支" : ""}][expr {$st != 1 ? "動" : ""}]"
+    }
+    trs_log "下見 面$::stage 黒ダイヤ$::coal_left 引き金$ts 岩に残す升$ks 岩$rs"
+}
+
+proc task_log {kind j} {
+    if {$::last_task eq "$kind $j"} return
+    set ::last_task "$kind $j"
+    trs_log "段取り($::phase) $kind 升([expr {$j % 16}],[expr {$j / 16}]) 面$::stage"
+}
 
 proc decide {} {
     set pc [expr {$::px >> 4}] ; set pr [expr {$::py >> 4}]
     set me [expr {$pr * 16 + $pc}]
     read_board                 ;# 盤面は判断のときだけ読む (毎フレームだと重い)
     prep_board
-    vein_protect               ;# **値段を組む前に** (守る升を壁にする)
-    set ::want_pick 0
+    set ::want_pick 0 ; set ::pick_j -1
+    plan_marks                 ;# **値段を組む前に** (守る升を重くする)
+    set ::rmoving [rocks_moving]
+    set ::phase [phase_now]
+    plan_log
 
     # **ダイナマイトが最優先。** 届くなら、寄られる前に片付けるほうが安い。
     if {!$::bomb_cool} {
@@ -656,7 +1112,7 @@ proc decide {} {
     build_costs
     bot_dijkstra $pc $pr
 
-    # 岩で潰す (支柱を折れば落ちる岩の落ち先に敵が居るときだけ)
+    # 岩で潰す (引き金でない支柱を折れば落ちる岩の落ち先に敵が居るときだけ)
     set cr [crush_try $pc $pr]
     if {[llength $cr]} {
         lassign $cr k pick
@@ -664,7 +1120,7 @@ proc decide {} {
         return
     }
 
-    # 目標: 着いたときの体温の見積もりで風呂へ立つ。でなければ一番「近い」黒ダイヤ
+    # 目標: 着いたときの体温の見積もりで風呂へ立つ
     set target -1
     if {$::bath_on} {
         set bc [expr {$::bath_r * 16 + $::bath_c}]
@@ -672,45 +1128,177 @@ proc decide {} {
             set target $bc
         }
     }
-    if {$target < 0} {
-        set bestd $::BOT_INF
-        for {set i 0} {$i < 176} {incr i} {
-            if {![lindex $::coal $i]} continue
-            if {[chard $i]} continue            ;# 硬磐はつるはしで採れない
-            if {[protected $i]} continue        ;# 仕込んだ鉱脈は岩に採らせる
-            if {[bot_d $i] < $bestd} { set bestd [bot_d $i] ; set target $i }
+
+    # **段取りは上から順に試す。** その段取りで手が無ければ (立つ升へ行けない等)
+    # 次へ落ちる。止まってしまうと時間切れで巻き戻るだけなので、必ず何かをする。
+    if {$target < 0 && $::phase eq "push"} {
+        set p [push_next]
+        if {[llength $p]} {
+            lassign $p i dx n yld
+            lassign [lindex $::rock $i] st c r prop
+            set from [expr {$r * 16 + $c - $dx}]      ;# 岩の反対側に立って歩く
+            if {$me == $from} {
+                set ::held [expr {$dx < 0 ? 1 : 3}]   ;# 1=左 3=右
+                task_log "押す(${n}升→採$yld)" [expr {$r * 16 + $c}]
+                return
+            }
+            if {[inb [expr {$c - $dx}] $r] && [bot_reach $from]} { set target $from }
         }
     }
-    # **手掘りのぶんが尽きたら、鉱脈の段取りに入る。** 先に普通の黒ダイヤを
-    # 片付けるのは、割った鉱脈の列が**敵の高速道路になる**から
-    # (docs/GAME_RULES.md: 「全部割ってから一気に採る」のリスク)。
+
+    # 割る/折るの一手。立てなければ {} を返して次の段取りへ落とす
     if {$target < 0} {
-        set task [vein_task]
-        if {[llength $task]} {
-            lassign $task kind j
-            if {$kind eq "dig"} {
-                set target $j                   ;# 隙間の土は入って掘る
-            } else {
-                set stand [vein_stand $j [expr {$kind eq "prop"}]]
-                if {$stand == $me} {
-                    set k [dir_to $pc $pr $j]
-                    if {$k >= 0} {
-                        set ::held $k
-                        set ::want_pick 1       ;# 黒ダイヤを割る / 支柱を折る
-                        # 同じ一手を毎フレーム書かない (立って振っている間ずっと通る)
-                        if {$::last_task ne "$kind $j"} {
-                            set ::last_task "$kind $j"
-                            trs_log "段取り $kind 升([expr {$j % 16}],[expr {$j / 16}]) 面$::stage"
-                        }
-                        return
-                    }
-                } elseif {$stand >= 0} {
-                    set target $stand
+        set t [prep_next]
+        if {[llength $t]} {
+            lassign $t j g
+            set s [stand_for $j]
+            if {$s == $me} {
+                set k [dir_to $pc $pr $j]
+                if {$k >= 0} {
+                    set ::held $k ; set ::pick_j $j
+                    task_log "割る(→$g)" $j
+                    return
                 }
+            } elseif {$s >= 0} {
+                set target $s
             }
         }
     }
-    if {$target < 0} { set ::held -1 ; return }
+
+    # **支柱を折るのは引き金ではなく下ごしらえ。**
+    #
+    # 真下が未割りの黒ダイヤなら、支柱を折っても岩は落ちない（支柱が無くても
+    # 静止した岩は黒ダイヤに支えられる。`supported()`）。そして落盤は
+    # **止まっている岩すべての真下を割る**（`rock_collapse`。支柱付きの岩の
+    # 真下も割っている）。だから**落盤より先に折っておけば、その岩も落盤に
+    # 加わって全部が同時に落ちる = 1本の連鎖になる。**
+    #
+    # 「折る＝落とす操作」だと思い込んでいて、折る前に真下を自分で割る手を
+    # 入れていた。それだと岩が落盤と別口で落ちて、連鎖が分かれる
+    # （面2。作者の指摘、2026-12-13）。
+    if {$target < 0} {
+        set t [prop_prep_next]
+        if {[llength $t]} {
+            lassign $t j
+            set s2 [stand_for $j 1]
+            if {$s2 == $me} {
+                set k [dir_to $pc $pr $j]
+                if {$k >= 0} {
+                    set ::held $k ; set ::pick_j $j
+                    task_log 支柱を折る $j
+                    return
+                }
+            } elseif {$s2 >= 0} {
+                set target $s2 ; task_log 支柱を折る $j
+            }
+        }
+    }
+
+    # 落盤が使えないときだけ、支柱付きの岩の**真下を自分で割る**
+    if {$target < 0} {
+        set j [fall_todo_next crack]
+        if {$j >= 0} {
+            set st2 [stand_for $j]
+            if {$st2 == $me} {
+                set k [dir_to $pc $pr $j]
+                if {$k >= 0} {
+                    set ::held $k ; set ::pick_j $j
+                    task_log 真下を割る $j
+                    return
+                }
+            } elseif {$st2 >= 0} {
+                set target $st2 ; task_log 真下を割る $j
+            }
+        }
+    }
+
+    # 鉱脈の隙間を掘る (入って掘るので、目標はその升そのもの)
+    if {$target < 0} {
+        set j [dig_next]
+        if {$j >= 0} { set target $j ; task_log 掘る $j }
+    }
+
+    # **引き金は下ごしらえが済んでから。** ここで `prep_left` を見るのは、
+    # 上の `prep_next` が「いま立てない」だけで {} を返すことがあるから。
+    # 引き金は取り返しがつかないので、そこへ落ちてはいけない。
+    if {$target < 0 && ![prep_left]} {
+        set t [trigger_next]
+        if {[llength $t]} {
+            lassign $t kind j
+            set s [stand_for $j [expr {$kind eq "prop"}]]
+            if {$s == $me} {
+                set k [dir_to $pc $pr $j]
+                if {$k >= 0} {
+                    set ::held $k ; set ::pick_j $j
+                    task_log $kind $j
+                    return
+                }
+            } elseif {$s >= 0} {
+                set target $s
+            }
+        }
+    }
+
+    # **岩が落ちている間は拾わない。** 貫く先を先に拾うと連鎖が短くなる
+    if {$target < 0 && !$::rmoving} {
+        set target [harvest_next]
+        if {$target >= 0} { task_log 収穫 $target }
+    }
+
+    # **逃げ道**: 段取りが全部詰まったら、残っている黒ダイヤを普通に掘る。
+    # (硬磐しか残っていないときは手が無い)
+    if {$target < 0 && !$::rmoving} {
+        set bestd $::BOT_INF
+        for {set i 0} {$i < 176} {incr i} {
+            if {![lindex $::coal $i] || [chard $i]} continue
+            if {[bot_d $i] < $bestd} { set bestd [bot_d $i] ; set target $i }
+        }
+        if {$target >= 0} {
+            set s [stand_for $target]
+            if {$s == $me} {
+                set k [dir_to $pc $pr $target]
+                if {$k >= 0} {
+                    set ::held $k ; set ::pick_j $target
+                    task_log 手掘り $target
+                    return
+                }
+            } elseif {$s >= 0} {
+                set target $s
+            }
+        }
+    }
+
+    # **やることが無くても突っ立たない。** 立ち止まると敵が寄ってきて必ず死ぬ。
+    # 面3でこれを400回繰り返して力尽きた (2026-12-12)。いちばん安全な隣へ逃げる。
+    if {$target < 0} {
+        set bk -1 ; set bs -1
+        for {set k 0} {$k < 4} {incr k} {
+            set nc [expr {$pc + [lindex $::DC $k]}] ; set nr [expr {$pr + [lindex $::DR $k]}]
+            if {![can_step $nc $nr]} continue
+            set d [lindex $::threat [expr {$nr * 16 + $nc}]]
+            if {$d > $bs} { set bs $d ; set bk $k }
+        }
+        if {$::idle_at ne "$::stage $::coal_left"} {
+            set ::idle_at "$::stage $::coal_left"
+            # **何が残っているのかを書く。** 「手が無い」だけでは、割れないのか
+            # 立てないのか岩待ちなのか分からない (面14 で残り1個のまま
+            # 時間切れを繰り返した。2026-12-13)
+            set rest {}
+            for {set j 0} {$j < 176} {incr j} {
+                if {![lindex $::coal $j]} continue
+                set tag ""
+                if {[chard $j]} { append tag "硬" }
+                if {[cpillar $j]} { append tag "柱" }
+                if {[ccracked $j]} { append tag "割" }
+                if {[info exists ::KEEP($j)]} { append tag "残" }
+                if {![stand_any $j]} { append tag "立×" }
+                lappend rest "([expr {$j % 16}],[expr {$j / 16}])$tag"
+            }
+            trs_log "やることが無い 面$::stage ($::phase) 残り:$rest"
+        }
+        set ::held $bk
+        return
+    }
 
     set step [bot_first_step $target $me]
     if {$step < 0} { set ::held -1 ; return }
@@ -732,41 +1320,45 @@ proc decide {} {
 }
 
 # ---- 毎フレーム ----
-# つるはし (スペース) は**毎フレーム**決める。向いている先が黒ダイヤなら押し、
-# 威力が最大まで溜まったら離す (溜め打ち)。sim.c の説明:
-#   「歩いている間もずっと溜め続けると、78フレームごとに威力3の空振りを打って
-#     体温だけが上がる。黒ダイヤを向いているときだけ押す」
+# つるはし (スペース) は**毎フレーム**決める。**狙った升 (`::pick_j`) を向いている
+# ときだけ、1フレーム押して離す** = 威力1の単発。
+#
+# 移植元は「向いている先が黒ダイヤなら押し続け、溜まったら離す」(溜め打ち) だが、
+# 最大連鎖の段取りでは2つとも都合が悪い。
+#
+#   - 手当たりに振ると、通りがかりに割って**そのまま入って採ってしまう**
+#   - 溜め打ちは**炭柱を耐久1で止められない** (威力3で0まで行って落盤が起きる)。
+#     しかも1ダメージ26フレームで、単発の18フレームより遅い (発熱は同じ)
+#
+# 敵をよろけさせるための空振り (`::want_pick`) だけは溜め打ちのまま
+# (段数ぶん深くよろけるので、逃げ切るには強いほうがよい)。
 proc on_frame {} {
+    # 連鎖の記録は `scenes.tcl` の `chain_watch` が持つ (どのモードでも数えるため)
     if {$::state != $::ST_PLAY || $::dead} {
         set ::held -1 ; set ::bomb_t 0
         return {}
     }
     if {$::bomb_cool > 0} { incr ::bomb_cool -1 }
-    # **連鎖の長さを記録する。** 作者の注文は「最大限連鎖するように」なので、
-    # クリアしたかどうかと同じくらい、ここが成果の尺度になる。
-    if {$::stage != $::combo_stage} { set ::combo_stage $::stage ; set ::best_combo 0 }
-    if {$::combo > $::best_combo} {
-        set ::best_combo $::combo
-        trs_log "連鎖 $::combo 面$::stage 残り黒ダイヤ$::coal_left"
-    }
     # 升の境目でだけ決め直す
     if {!($::px & 15) && !($::py & 15)} {
         decide
     }
     set keys {}
     if {$::held >= 0} { lappend keys [lindex $::DKEY $::held] }
-    # 向いている先が黒ダイヤか (いま押している向きの隣)
-    set face 0
-    if {$::held >= 0} {
+    # 狙った升を向いているか (いま押している向きの隣)
+    set hit 0
+    if {$::pick_j >= 0 && $::held >= 0} {
         set nc [expr {($::px >> 4) + [lindex $::DC $::held]}]
         set nr [expr {($::py >> 4) + [lindex $::DR $::held]}]
-        if {[inb $nc $nr]} {
-            set j [expr {$nr * 16 + $nc}]
-            # **硬磐は振らない** (撥ねられるだけで耐久が減らず、体温だけ上がる)
-            if {[ccoal $j] && ![chard $j]} { set face 1 }
-        }
+        if {[inb $nc $nr] && $nr * 16 + $nc == $::pick_j} { set hit 1 }
     }
-    if {($face || $::want_pick) && $::swing_pow < $::CHARGE_MAX} { lappend keys SPACE }
+    if {$::tapwait > 0} { incr ::tapwait -1 }
+    if {$::want_pick} {
+        if {$::swing_pow < $::CHARGE_MAX} { lappend keys SPACE }   ;# よろけ狙いは溜め打ち
+    } elseif {$hit && $::tapwait <= 0} {
+        lappend keys SPACE                 ;# 1フレームだけ = 威力1の単発
+        set ::tapwait 20                   ;# 振り切るまで18フレーム。少し余裕を取る
+    }
     if {$::bomb_t > 0} {
         incr ::bomb_t -1
         lappend keys B
