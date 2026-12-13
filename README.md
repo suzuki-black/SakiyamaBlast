@@ -63,13 +63,15 @@ and drop rocks through them so the seam comes down in one chain.
   a tighter ruleset (see [docs/GAME_RULES.md](docs/GAME_RULES.md) §11b for what changes).
 - **Clear condition:** mine **every black diamond** on the board. How much you dug is a score
   bonus, not a goal.
-- **The core is the chain.** A falling rock punches straight through cracked coal and mines it
-  on the way down; what the rock takes and what you take on foot count as the **same chain**
-  if they happen within 3 seconds.
+- **The core is the chain.** A falling rock punches straight through a column of black diamonds —
+  cracked or not, all three kinds — and mines every one of them on the way down, stopping only at
+  undug dirt. What the rock takes and what you take on foot count as the **same chain** if they
+  happen within 3 seconds.
 
 ### Features
 
-- **Chain mining.** Crack a vertical seam, then drop a rock through it. Score doubles per link
+- **Chain mining.** Get a rock moving down a vertical seam and it mines every diamond it passes.
+  Score doubles per link
   (200 → 400 → 800 …), the sound rises a semitone each time, and the screen shakes harder.
 - **Four ways to prepare a chain**, introduced one act at a time:
   - **Push** a rock sideways to line it up over a seam (it can be pushed into dirt).
@@ -110,7 +112,8 @@ and drop rocks through them so the seam comes down in one chain.
 - **Taiko drums through the turbo R's PCM.** Three synthesized hits — *don* (the big
   **miya-daiko**, 78 ms), *tan* (**shime-daiko**), *ka* (a rim shot) — are layered on the drum
   beats. They are fed one sample at a time from a raster interrupt, four lines apart (3,925 Hz),
-  read straight out of a ROM segment. Still 60fps on a real turbo R.
+  read straight out of a ROM segment. Still 60fps on a real turbo R. **A colliery steam whistle**
+  and **the miner's call** are played the same way, out of segments of their own.
 - **The level design is measured, not guessed.** The real game logic is compiled with gcc and run
   headless (`tools/hostsim`), and each stage's board is chosen by sweeping 60,000 seeds against
   measured conditions — "one swing without preparation pays this much", "digging the gaps pays
@@ -147,8 +150,10 @@ Cracked coal is a **state, not a fourth kind**:
 <tr><td width="96"><img src="docs/media/elem/diacrk.png" width="56"></td>
 <td><b>Cracked.</b> A diamond at zero durability cracks and stays on the board, waiting to be
 collected: the cell is walkable, and <b>stepping into it collects every connected cracked diamond
-at once.</b> A falling rock punches through <b>only</b> cells in this state — that is the
-mechanism the whole chain is built on. Leave one lying around and an enemy that walks through it
+at once.</b> Cracking is what lets a rock <b>start</b> moving: a rock at rest is held up by
+un-cracked coal, so the cell directly under it has to be cracked first — by your pick, or by the
+cave-in, which cracks it under every rock on the board at once. Once the rock is falling it goes
+through everything. Leave one lying around and an enemy that walks through it
 fills it back in at durability 1, and one swing re-cracks it.</td></tr>
 </table>
 
@@ -165,8 +170,8 @@ fills it back in at durability 1, and one swing re-cracks it.</td></tr>
 <table>
 <tr><td width="176"><img src="docs/media/elem/rock.png" width="72"></td>
 <td><b>Rock.</b> Push it sideways — into dirt as well — but not into coal, another rock, a tub or
-off the board. It falls when nothing holds it up, and <b>mines a whole column of cracked diamonds
-on the way down</b>.</td></tr>
+off the board. It falls when nothing holds it up, and <b>mines a whole column of diamonds on the
+way down — cracked or not</b>.</td></tr>
 <tr><td width="176"><img src="docs/media/elem/split.png" width="72"></td>
 <td><b>Split rock.</b> A rock that fell two cells or more, or crushed something, breaks on landing
 and is gone. Mistime the order and you lose the trigger.</td></tr>
@@ -214,6 +219,7 @@ plum</b> a crushed enemy drops.</td></tr>
 | Arrow keys / joystick | Move (4 directions, no diagonals) |
 | **Space / trigger A** | Swing the pick — **hold it** to charge up to 3× power |
 | **B key / trigger B** | Throw dynamite |
+| `F1` | Pause / resume |
 | `R` (when enabled in the settings) | Rebuild the current stage from scratch |
 | ↑↑↓↓←→←→ B A on the title screen | Hidden settings menu |
 
@@ -250,7 +256,10 @@ pip3 install Pillow
 make                 # -> build/sakiyama.rom (256 KB ASCII8 MegaROM)
 make run             # launch it in openMSX
 make check           # smoke test: boot it headless and inspect RAM/VRAM
+make check256        # the same test on a turbo R with the stock 256 KB of RAM
 make fps             # measure the in-game frame rate on both machines
+make web             # refresh the ROM the browser build serves
+make release-check   # refuse to release if that ROM is out of date
 make clean
 ```
 
@@ -308,6 +317,8 @@ tools/        ROM packing, PNG converters, the headless simulator, the smoke tes
   stage_editor/ lay a board out in a browser and score it on the spot (`make editor`)
 docs/         design notes, rules, research
   media/elem/   the element art in the tables above, rendered from the ROM data
+web/          the browser build: a page that embeds WebMSX and loads the ROM
+showcase/     the adapter that plays the game by itself in openMSX and records it
 proto/        the FunctionBASIC prototype the mechanics were proven in
 ```
 
@@ -444,12 +455,13 @@ the layout of the pit, the creatures in it and everything else are made for the 
   15面をクリアすると **裏面（2周目）** が開く。盤面もルールも別物になる
   （何が変わるかは [docs/GAME_RULES.md](docs/GAME_RULES.md) §11b）。
 - **クリア条件:** 盤面の**黒ダイヤ（石炭）を全部採掘する**。掘削率はクリア条件ではなく得点ボーナス。
-- **核は連鎖。** 落ちる岩は割れた黒ダイヤを**突き抜けて、その場で採掘する**。
-  岩が採ったぶんも自分で採ったぶんも、**3秒以内なら同じ連鎖**として数える。
+- **核は連鎖。** 落ちる岩は黒ダイヤを**割れていようがいまいが3種類とも突き抜けて、その場で
+  採掘する**（止まるのは未掘の土）。岩が採ったぶんも自分で採ったぶんも、
+  **3秒以内なら同じ連鎖**として数える。
 
 ### 特徴
 
-- **連鎖採掘。** 縦の鉱脈を割っておいて岩を落とす。得点は1個ごとに倍（200→400→800…）、
+- **連鎖採掘。** 縦の鉱脈へ岩を落とす。**通り道の黒ダイヤを全部採る。** 得点は1個ごとに倍（200→400→800…）、
   効果音は半音ずつ上がり、画面の揺れも大きくなる。
 - **連鎖の段取りは4種類**。幕ごとに1つずつ増える。
   - **押す** — 岩を横へ押して鉱脈の真上へ揃える（土の中へも押し込める）。
@@ -484,7 +496,8 @@ the layout of the pit, the creatures in it and everything else are made for the 
 - **turbo R の内蔵 PCM で和太鼓を鳴らす。** 合成した3つ——**ドン**（宮太鼓・78ms）／
   **タン**（締太鼓）／**カッ**（縁打ち）——をドラムの拍に重ねる。走査線割り込みで
   **4行ごとに1サンプル（3,925Hz）**、ROM のセグメントから直に読んで出している。
-  実機の turbo R で **60fps のまま**。
+  実機の turbo R で **60fps のまま**。**炭鉱の汽笛**と**坑夫の掛け声**も、
+  それぞれ専用のセグメントから同じやり方で鳴らしている。
 - **面の出来は勘ではなく実測で決めている。** 実機と同じゲームロジックを gcc でビルドして
   ヘッドレスで回し（`tools/hostsim`）、「段取り無しの一手で何個採れるか」「隙間を掘ると
   何個増えるか」「1行に岩が2個ないか」などを測って、6万通りの種から面ごとの盤面を選んでいる。
@@ -515,8 +528,10 @@ the layout of the pit, the creatures in it and everything else are made for the 
 <table>
 <tr><td width="96"><img src="docs/media/elem/diacrk.png" width="56"></td>
 <td><b>割れた黒ダイヤ。</b> 耐久が0になった黒ダイヤは<b>割れて採掘待ちのまま盤面に残る</b>。
-升は通れるようになり、<b>入ると繋がっている割れた黒ダイヤを全部まとめて採る</b>。そして
-<b>落ちてくる岩が貫けるのはこの状態の升だけ</b> —— 連鎖はここに乗っている。放っておくと
+升は通れるようになり、<b>入ると繋がっている割れた黒ダイヤを全部まとめて採る</b>。
+割る意味は<b>岩を動かし始めること</b>にある —— 静止した岩は未割りの黒ダイヤに支えられて
+いるので、真下の1升を割らないと落ちない（つるはしで割るか、盤面の岩すべての真下を割る
+落盤に任せるか）。<b>落ち始めてしまえば、あとは何でも貫く。</b>放っておくと
 踏み抜けた敵が耐久1で塞ぎ直し、1振りで割り直せる。</td></tr>
 </table>
 
@@ -532,7 +547,8 @@ the layout of the pit, the creatures in it and everything else are made for the 
 <table>
 <tr><td width="176"><img src="docs/media/elem/rock.png" width="72"></td>
 <td><b>岩。</b> 横へ押せる（<b>土の中へも押し込める</b>）。黒ダイヤ・炭柱・別の岩・水風呂・
-場外へは押せない。支えが無くなれば落ち、<b>落ちながら割れた黒ダイヤの列を貫いて採る</b>。</td></tr>
+場外へは押せない。支えが無くなれば落ち、<b>落ちながら黒ダイヤの列を（割れていなくても）
+貫いて採る</b>。</td></tr>
 <tr><td width="176"><img src="docs/media/elem/split.png" width="72"></td>
 <td><b>割れた岩。</b> 2升以上落ちたか、何かを潰した岩は着地で割れて消える。順番を間違えると
 引き金を失う。</td></tr>
@@ -576,6 +592,7 @@ the layout of the pit, the creatures in it and everything else are made for the 
 | カーソルキー／ジョイスティック | 移動（4方向。斜めなし） |
 | **スペース／トリガA** | つるはしを振る。**押しっぱなしで溜める**（最大3段） |
 | **B キー／トリガB** | ダイナマイトを投げる |
+| `F1` | 一時停止／再開 |
 | `R`（設定で ON のとき） | その面を最初から組み直す |
 | タイトルで ↑↑↓↓←→←→ B A | 隠しの設定メニュー |
 
@@ -611,7 +628,10 @@ pip3 install Pillow
 make                 # build/sakiyama.rom（256KB の ASCII8 メガROM）ができる
 make run             # openMSX で起動
 make check           # スモークテスト（ヘッドレスで起動して RAM/VRAM を検査）
+make check256        # 増設していない RAM 256KB の turbo R で同じ検査をする
 make fps             # ゲーム中の fps を両機種で測る
+make web             # ブラウザ版が読む ROM を今のビルドで更新する
+make release-check   # その ROM が古いままならリリースさせない
 make clean
 ```
 
@@ -669,6 +689,8 @@ tools/        ROM 化、PNG 変換、ヘッドレスの測定器、スモーク�
   stage_editor/ ブラウザで盤面を置いて、その場で採点する（`make editor`）
 docs/         設計・ルール・調査のノート
   media/elem/   上の一覧表の絵。ROM に入るデータから起こしてある
+web/          ブラウザ版。WebMSX を埋め込んで ROM を読ませるページ
+showcase/     openMSX の中で自分で遊んで録画するアダプタ
 proto/        メカニクスを検証した FunctionBASIC のプロトタイプ
 ```
 
