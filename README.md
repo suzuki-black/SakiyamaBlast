@@ -221,7 +221,7 @@ plum</b> a crushed enemy drops.</td></tr>
 
 - **MSX2 or later** — SCREEN 5 is required. The code is built for the Z80, so it runs on MSX2 /
   MSX2+ as well; on **MSX turbo R** it simply runs faster. Measured with the pick swinging
-  non-stop on stage 1 (`make fps`, the worst case): **59.9fps on a turbo R, 50.2fps on a Z80
+  non-stop on stage 1 (`make fps`, the worst case): **59.9fps on a turbo R, 49.1fps on a Z80
   machine**. Standing still, the same probe reads 59.9 and 56.9. The heat shimmer costs about
   17fps on a Z80, which is why it is drawn in 11 bands there and 16 on a turbo R.
 - **The sound scales with the machine, and nothing is forced on hardware that lacks it.**
@@ -583,7 +583,7 @@ the layout of the pit, the creatures in it and everything else are made for the 
 
 - **MSX2 以降**（SCREEN 5 を使うため）。コードは Z80 で吐いているので MSX2／2+ の実機でも動く。
   **turbo R ではそのまま速く走る。** 面1 でつるはしを振り続けた実測（`make fps`。いちばん重い状態）で
-  **turbo R 59.9fps / Z80 機 50.2fps**。同じ測り方で止まったままだと 59.9 と 56.9。
+  **turbo R 59.9fps / Z80 機 49.1fps**。同じ測り方で止まったままだと 59.9 と 56.9。
   陽炎は Z80 で約17fps 食うので、帯の数を機種で変えている（Z80 機 11本 / turbo R 16本）。
 - **音は機種なりに増え、載っていないものは触らない。** どの層も起動時に検出して、
   無ければ一度も叩かない。
